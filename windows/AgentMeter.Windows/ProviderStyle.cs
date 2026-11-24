@@ -1,5 +1,7 @@
 using System.Drawing.Drawing2D;
 
+using static AgentMeter.Windows.UiScale;
+
 namespace AgentMeter.Windows;
 
 /// <summary>沿用原版的服务色与通用语义图形，保留账户别名。</summary>
@@ -50,7 +52,7 @@ internal sealed class ProviderMark : Control
         base.OnPaint(e);
         if (Width < 2 || Height < 2) return;
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        var bounds = new Rectangle(0, 0, Width - 1, Height - 1);
+        var bounds = Rect(0, 0, Width - 1, Height - 1);
         int r = Math.Min(12, Math.Min(bounds.Width, bounds.Height));
         using var shape = new GraphicsPath();
         shape.AddArc(bounds.Left, bounds.Top, r, r, 180, 90);

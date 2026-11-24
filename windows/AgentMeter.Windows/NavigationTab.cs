@@ -1,5 +1,7 @@
 using System.Drawing.Drawing2D;
 
+using static AgentMeter.Windows.UiScale;
+
 namespace AgentMeter.Windows;
 
 /// <summary>独立绘制页面入口，并提供键盘与辅助功能操作。</summary>
@@ -53,7 +55,7 @@ internal sealed class NavigationTab : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        var bounds = new Rectangle(0, 0, Width - 1, Height - 1);
+        var bounds = Rect(0, 0, Width - 1, Height - 1);
         const int corner = 16;
         using var path = new GraphicsPath();
         path.AddArc(bounds.Left, bounds.Top, corner, corner, 180, 90);

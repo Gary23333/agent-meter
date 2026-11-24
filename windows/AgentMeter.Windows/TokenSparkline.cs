@@ -1,5 +1,7 @@
 using System.Drawing.Drawing2D;
 
+using static AgentMeter.Windows.UiScale;
+
 namespace AgentMeter.Windows;
 
 /// <summary>显示单个本机账本的逐日用量，不把走势解释为账户额度。</summary>
@@ -29,7 +31,7 @@ internal sealed class TokenSparkline : Control
         area.AddLines(points); area.AddLine(points[^1], new PointF(points[^1].X, bottom));
         area.AddLine(new PointF(points[^1].X, bottom), new PointF(points[0].X, bottom));
         area.CloseFigure();
-        using var fill = new LinearGradientBrush(new Rectangle(0, 0, Width, Height),
+        using var fill = new LinearGradientBrush(Rect(0, 0, Width, Height),
             Color.FromArgb(70, accent), Color.FromArgb(0, accent), 90F);
         e.Graphics.FillPath(fill, area);
         using var line = new Pen(accent, 2) { LineJoin = LineJoin.Round, StartCap = LineCap.Round, EndCap = LineCap.Round };
