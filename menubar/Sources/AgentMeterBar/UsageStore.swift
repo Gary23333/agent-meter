@@ -140,6 +140,7 @@ final class UsageStore {
     /// Local + remote projection from GET /v1/sync/history. The account view
     /// uses its quota rows to show observations that came from another Mac.
     var syncHistory: JSON? { didSet { refreshDisplaySnapshot() } }
+    private(set) var isSyncConfigured = false
     /// Device-local: whether the shared preferences (theme, alert threshold,
     /// card order, menu bar, budget) follow the other devices.
     var syncPreferencesEnabled: Bool {
@@ -159,6 +160,8 @@ final class UsageStore {
     @ObservationIgnored private var client: BackendClient?
     @ObservationIgnored private var loops: [Task<Void, Never>] = []
     @ObservationIgnored private var syncTask: Task<Void, Never>?
+    @ObservationIgnored private var syncHistoryRequest = 0
+    @ObservationIgnored private var appliedSyncHistoryRequest = 0
     @ObservationIgnored private var snapshotPollTask: Task<Void, Never>?
     @ObservationIgnored private var fetchTask: Task<Void, Never>?
     @ObservationIgnored private var bootstrapping = false
@@ -199,6 +202,7 @@ final class UsageStore {
 
     func bootstrap() async {
         guard !isPreview, client == nil, !bootstrapping else { return }
+        isSyncConfigured = SyncConfigurationStore.load() != nil
         guard let project = BackendProcess.projectDirectory() else {
             errorMessage = BackendError.projectNotFound.localizedDescription
             return
@@ -452,6 +456,7 @@ final class UsageStore {
     /// another device joined its space. The first round runs right away, so
     /// the merge shows up without a button press or a wait for the interval.
     func pairingFinished() {
+        isSyncConfigured = SyncConfigurationStore.load() != nil
         startSyncLoop()
         Task { await syncNow() }
     }
@@ -494,6 +499,7 @@ final class UsageStore {
         syncTask?.cancel()
         syncTask = nil
         let keyCleared = SyncConfigurationStore.clear()
+        isSyncConfigured = !keyCleared && SyncConfigurationStore.load() != nil
         SyncPreferenceSync.reset()
         syncHistory = nil
         lastSyncAt = nil
@@ -558,13 +564,20 @@ final class UsageStore {
     /// Read the local + remote projection. The account view uses this to
     /// display quota observations that came from another device.
     func loadSyncHistory() async {
-        guard let client, let config = SyncConfigurationStore.load() else {
+        guard let config = SyncConfigurationStore.load() else {
+            isSyncConfigured = false
             syncHistory = nil
             return
         }
+        isSyncConfigured = true
+        guard let client else { return }
+        syncHistoryRequest += 1
+        let request = syncHistoryRequest
         do {
             let history = try await client.syncHistory()
-            guard !Task.isCancelled, SyncConfigurationStore.load() == config else { return }
+            guard !Task.isCancelled, request > appliedSyncHistoryRequest,
+                  SyncConfigurationStore.load() == config else { return }
+            appliedSyncHistoryRequest = request
             syncHistory = history
         }
         catch { NSLog("AgentMeterBar sync history: %@", String(describing: error)) }
@@ -656,6 +669,8 @@ final class UsageStore {
                     activeFetchRevision = fetchInputsRevision
                     result = try await client.snapshot(force: force)
                 }
+                let exchangeRateChanged = snapshot?.raw["exchange_rate"]["usd_cny"].double
+                    != result.raw["exchange_rate"]["usd_cny"].double
                 Fmt.useExchangeRate(result.raw["exchange_rate"])
                 snapshot = result
                 updateTickerDeltas(result)
@@ -672,6 +687,11 @@ final class UsageStore {
                     }
                 }
                 TokenRenewer.shared.consider(result)
+                let remote = syncHistory?["usage"]
+                if isSyncConfigured && (force || (remote?.isNull == false &&
+                    (exchangeRateChanged || !LocalUsage.remoteProjectionMatchesSnapshotDay(remote, snapshot: result)))) {
+                    await loadSyncHistory()
+                }
             } catch {
                 errorMessage = error.localizedDescription
                 NSLog("AgentMeterBar fetch: %@", String(describing: error))

@@ -195,7 +195,7 @@ struct BudgetProgressRow: View {
             let tint = budget.dailyExceeded ? Color.orange : theme.accent[0]
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text("今日预算").font(theme.font(11, weight: .semibold)).themeForeground(.secondary)
+                    Text("本机今日预算").font(theme.font(11, weight: .semibold)).themeForeground(.secondary)
                     Spacer(minLength: 4)
                     Text((spent.map { Fmt.amount($0, unit: "CNY") } ?? "—") + " / " + Fmt.amount(limit, unit: "CNY"))
                         .font(theme.font(11, weight: .semibold)).monospacedDigit()

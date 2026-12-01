@@ -80,6 +80,7 @@ final class ReportTests: XCTestCase {
         XCTAssertEqual(report.deepseek.offpeakCosts["CNY"], 2)
         XCTAssertEqual(report.unpricedModels, ["unpriced-model"])
         XCTAssertEqual(report.scopeLabel, "全部设备")
+        XCTAssertEqual(report.shareSourceLabel, "含已同步设备记录")
         XCTAssertTrue(report.sourceNote.contains("本机与已同步设备"))
         XCTAssertNil(ReportData.build(snapshot: snap, remote: remote, period: .today, now: Date()))
     }
@@ -174,8 +175,54 @@ final class ReportTests: XCTestCase {
         let report = try XCTUnwrap(ReportData.build(snapshot: snap, remote: remote, period: .week, now: Date()))
         XCTAssertEqual(report.totalTokens, 15)
         XCTAssertTrue(report.restoredLegacyWindow)
-        XCTAssertTrue(report.sourceNote.contains("等待统计周期对齐"))
+        XCTAssertEqual(report.coverageIssue, .unalignedWindow)
+        XCTAssertEqual(report.scopeLabel, "本机 · 云端待汇总")
+        XCTAssertEqual(report.shareSourceLabel, "等待云端统计周期对齐")
+        XCTAssertTrue(report.sourceNote.contains(report.shareSourceLabel))
         XCTAssertEqual(report.usageThrough, snap.collectedAt)
+    }
+
+    func testInitialSyncHistoryLoadIsDisclosedInShare() throws {
+        let snap = try snapshot("""
+        [{"id":"codex","metrics":{"tokens":{"value":{"periods":{
+           "today":{"totals":{"total_tokens":15},"groups":[]}}}}}}]
+        """)
+        let pending = try XCTUnwrap(ReportData.build(snapshot: snap, period: .today,
+                                                        syncHistoryPending: true, now: Date()))
+        XCTAssertEqual(pending.totalTokens, 15)
+        XCTAssertEqual(pending.coverageIssue, .awaitingHistory)
+        XCTAssertEqual(pending.scopeLabel, "本机 · 云端待汇总")
+        XCTAssertEqual(pending.shareSourceLabel, "等待读取云端设备记录")
+        let loaded = try XCTUnwrap(ReportData.build(snapshot: snap, remote: .null, period: .today, now: Date()))
+        XCTAssertNil(loaded.coverageIssue)
+        XCTAssertEqual(loaded.shareSourceLabel, "数据来自本机账本")
+    }
+
+    func testAllHistoryShareUsesTheLaterIncludedDay() throws {
+        let snap = Snapshot(try json("""
+        {"collected_at":{"epoch_seconds":1796058000},"sources":[{"id":"codex","metrics":{"tokens":{
+           "value":{"periods":{"all":{"totals":{"total_tokens":15},"groups":[]}}}}}}]}
+        """))
+        let remote = try json("""
+        {"through_day":"2026-12-02","periods":{"all":{"through_day":"2026-12-03",
+          "totals":{"total_tokens":25},"device_count":1,"groups":[]}}}
+        """)
+        let report = try XCTUnwrap(ReportData.build(snapshot: snap, remote: remote, period: .all, now: Date()))
+        XCTAssertEqual(report.totalTokens, 40)
+        XCTAssertNil(report.coverageIssue)
+        XCTAssertEqual(report.dateRange, "全部历史 · 截至 2026.12.03")
+    }
+
+    func testRemotePreviewDisclosesPendingLocalSnapshot() throws {
+        let remote = try json("""
+        {"periods":{"all":{"totals":{"total_tokens":25},"device_count":1,"groups":[]}}}
+        """)
+        let report = try XCTUnwrap(ReportData.build(snapshot: try snapshot("[]"), remote: remote, period: .all,
+                                                    localPending: true, now: Date()))
+        XCTAssertEqual(report.totalTokens, 25)
+        XCTAssertEqual(report.coverageIssue, .awaitingLocal)
+        XCTAssertEqual(report.scopeLabel, "云端 · 本机待汇总")
+        XCTAssertEqual(report.shareSourceLabel, "本机用量待读取")
     }
 
     func testMergedCacheReusesOnlyCurrentSnapshotPeriods() throws {

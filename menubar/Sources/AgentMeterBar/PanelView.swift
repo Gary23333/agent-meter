@@ -32,7 +32,7 @@ struct PanelView: View {
             header
             if let snapshot = store.displaySnapshot { CockpitStrip(snapshot: snapshot, now: store.now) }
             PillTabs(items: Tab.allCases, title: { $0.label },
-                     selection: Binding(get: { selectedTab }, set: { tabRaw = $0.rawValue }))
+                     selection: Binding(get: { selectedTab }, set: { tabRaw = $0.rawValue }), fitsLabels: true)
                 .padding(.horizontal, 14)
                 .padding(.bottom, 10)
 
@@ -253,7 +253,9 @@ struct PanelView: View {
             case .usage: UsageView(snapshot: snapshot, now: store.now, budget: store.budget,
                                    remoteUsage: store.syncHistory?["usage"],
                                    syncDevices: store.syncHistory?["devices"].array ?? [],
-                                   localDeviceName: store.syncDeviceName)
+                                   localDeviceName: store.syncDeviceName,
+                                   syncConfigured: store.isSyncConfigured,
+                                   syncHistoryLoaded: store.syncHistory != nil)
             case .apps: ActivityView(snapshot: snapshot)
             case .processes: ProcessesView(snapshot: snapshot, now: store.now)
             case .pet: PetTabView()

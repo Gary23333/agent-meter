@@ -69,6 +69,41 @@ class UsageTests(unittest.TestCase):
         self.assertIsNone(usage["periods"]["today"]["cost"])
         self.assertEqual(usage["periods"]["today"]["unmatched_models"], ["unpriced-remote-test"])
 
+    def test_bounded_windows_follow_the_local_snapshot_but_all_keeps_newer_peers(self):
+        now = datetime(2026, 12, 2, 0, 5, tzinfo=DISPLAY_ZONE).timestamp()
+        snapshot_at = datetime(2026, 12, 1, 23, 55, tzinfo=DISPLAY_ZONE).timestamp()
+        store = self.store([row("2026-11-02"), row("2026-11-25"), row("2026-12-01"), row("2026-12-02")])
+        with tempfile.TemporaryDirectory() as home:
+            usage = sync_usage.usage_periods(store, home, now, snapshot_at=snapshot_at)
+        self.assertEqual(usage["through_day"], "2026-12-01")
+        self.assertEqual(usage["periods"]["today"]["through_day"], "2026-12-01")
+        self.assertEqual(usage["periods"]["all"]["through_day"], "2026-12-02")
+        self.assertEqual({period: value["totals"]["total_tokens"] for period, value in usage["periods"].items()},
+                         {"today": 10, "7d": 20, "30d": 30, "all": 40})
+
+    def test_image_only_device_is_counted_without_claiming_zero_tokens(self):
+        image_device, credit_device = "c" * 32, "d" * 32
+        store = self.store([row("2026-11-19")])
+        store["devices"][image_device] = {"images": [{"date": "2026-11-19", "images": 3}]}
+        store["devices"][credit_device] = {"credits": [{"date": "2026-11-19", "unit": "legacy", "credits": 4}]}
+        with tempfile.TemporaryDirectory() as home:
+            usage = sync_usage.usage_periods(store, home, NOW)
+        self.assertEqual(usage["device_count"], 2)
+        for window in usage["periods"].values():
+            self.assertEqual(window["devices"], [REMOTE, image_device])
+            self.assertEqual(window["device_count"], 2)
+            by_device = {entry["device"]: entry for entry in window["by_device"]}
+            self.assertEqual(by_device[REMOTE]["total_tokens"], 10)
+            self.assertEqual(by_device[image_device]["images"], 3)
+            self.assertIsNone(by_device[image_device]["total_tokens"])
+            self.assertEqual(by_device[credit_device]["credits"]["legacy"]["credits"], 4)
+
+    def test_projection_and_comparison_only_accept_consistent_remote_rows(self):
+        good = row("2026-11-19")
+        store = self.store([good, row("2026-11-00"), row("2026-11-19", device=LOCAL),
+                            row("2026-11-19", device="c" * 32)])
+        self.assertEqual(list(sync_usage.remote_token_rows(store)), [(REMOTE, good)])
+
     def test_no_remote_rows_is_none(self):
         self.assertIsNone(sync_usage.usage_periods({"schema": 1, "local_device": LOCAL, "devices": {}}, "", NOW))
 

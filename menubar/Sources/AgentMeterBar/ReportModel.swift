@@ -10,6 +10,18 @@ enum UsageScope: String, CaseIterable, Identifiable {
 
 /// 报告与分享卡共用消耗页的多设备汇总。
 struct ReportData {
+    enum CoverageIssue: Equatable {
+        case awaitingLocal, awaitingHistory, unalignedWindow
+
+        var message: String {
+            switch self {
+            case .awaitingLocal: return "本机用量待读取"
+            case .awaitingHistory: return "等待读取云端设备记录"
+            case .unalignedWindow: return "等待云端统计周期对齐"
+            }
+        }
+    }
+
     struct CostPart: Identifiable {
         let id: String
         let label: String
@@ -63,11 +75,21 @@ struct ReportData {
     let apps: [AppRow]
     let models: [ModelRow]
     let hasSyncedUsage: Bool
+    let coverageIssue: CoverageIssue?
     let sourceNote: String
     let appCount: Int
     let periodStatus: String?
 
-    var scopeLabel: String { scope == .local ? "本机消耗" : scope.label }
+    var scopeLabel: String {
+        if scope == .local { return "本机消耗" }
+        if coverageIssue == .awaitingLocal { return "云端 · 本机待汇总" }
+        return coverageIssue != nil ? "本机 · 云端待汇总" : scope.label
+    }
+
+    var shareSourceLabel: String {
+        if let coverageIssue { return coverageIssue.message }
+        return hasSyncedUsage ? "含已同步设备记录" : "数据来自本机账本"
+    }
 
     var dateRange: String {
         let formatter = DateFormatter()
@@ -99,10 +121,19 @@ struct ReportData {
         return "未计价：" + names + more + "，费用为下界"
     }
 
-    static func build(snapshot: Snapshot, remote: JSON? = nil, period: Period,
-                      scope: UsageScope = .allDevices, now: Date) -> ReportData? {
+    static func build(snapshot: Snapshot, remote: JSON? = nil, period: Period, scope: UsageScope = .allDevices,
+                      localPending: Bool = false, syncHistoryPending: Bool = false, now: Date) -> ReportData? {
         let selectedRemote = scope == .allDevices ? remote : nil
         let remote = LocalUsage.remoteForSnapshot(selectedRemote, snapshot: snapshot, period: period)
+        let coverageIssue: CoverageIssue? = if localPending {
+            .awaitingLocal
+        } else if scope == .allDevices && syncHistoryPending {
+            .awaitingHistory
+        } else if selectedRemote?.isNull == false && remote == nil {
+            .unalignedWindow
+        } else {
+            nil
+        }
         let imageUsage = LocalUsage.imageUsage(snapshot: snapshot, remote: remote, period: period)
         let merged = LocalUsage.mergedAll(snapshot: snapshot, remote: remote, period: period)
         guard merged != nil || imageUsage != nil else { return nil }
@@ -133,7 +164,7 @@ struct ReportData {
                    fraction: total > 0 ? value.tokens / total : 0)
         }
 
-        // 按模型聚合：同应用内同一模型的不同写法合并，与「本机消耗」页一致。
+        // 按模型聚合：同应用内同一模型的不同写法合并，与「消耗」页一致。
         struct Bucket {
             var name: String
             var app: String
@@ -184,13 +215,16 @@ struct ReportData {
         if hasSyncedTokens { sourceNote += " · 同步 Token 费用按谷价估算" }
         let restored = snapshot.raw["restored_from_disk"].bool == true
         if restored { sourceNote += " · 使用上次采集记录" }
-        if selectedRemote?.isNull == false && remote == nil { sourceNote += " · 等待统计周期对齐" }
+        if let coverageIssue { sourceNote += " · " + coverageIssue.message }
         if let n = totals["unclassified"].double, n > 0 { sourceNote += " · " + Fmt.tokens(n) + " Token 未拆分、未估价" }
         let reasoning = totals["reasoning"].double ?? 0
+        let localThrough = snapshot.collectedAt ?? now
+        let projectedThrough = remote?["periods"][period.rawValue]["through_day"].string ?? remote?["through_day"].string
+        let remoteThrough = period == .all && hasSyncedUsage ? Fmt.parseDay(projectedThrough) : nil
         return ReportData(imageUsage: imageUsage, hasTokenUsage: merged != nil,
                           deepseek: LocalUsage.deepseekPeak(data: data),
                           period: period, scope: scope, generatedAt: now,
-                          usageThrough: snapshot.collectedAt ?? now, restoredFromDisk: restored,
+                          usageThrough: max(localThrough, remoteThrough ?? localThrough), restoredFromDisk: restored,
                           restoredLegacyWindow: LocalUsage.restoredLegacyWindow(snapshot: snapshot, period: period),
                           totalTokens: total,
                           requests: totals["requests"].double ?? 0,
@@ -204,7 +238,7 @@ struct ReportData {
                           unpricedModels: data["unpriced_models"].array.compactMap { $0.string },
                           totalIsLowerBound: data["total_is_lower_bound"].bool == true,
                           apps: apps, models: models,
-                          hasSyncedUsage: hasSyncedUsage, sourceNote: sourceNote,
+                          hasSyncedUsage: hasSyncedUsage, coverageIssue: coverageIssue, sourceNote: sourceNote,
                           appCount: appMap.count,
                           periodStatus: data["period_status"].string)
     }

@@ -474,12 +474,13 @@ struct PillTabs<T: Hashable & Identifiable>: View {
     let title: (T) -> String
     @Binding var selection: T
     var small = false
+    var fitsLabels = false
     @Namespace private var ns
     @Environment(\.panelTheme) private var theme
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        HStack(spacing: theme == .minimal ? 14 : 2) {
+        HStack(spacing: theme == .minimal && !fitsLabels ? 14 : 2) {
             ForEach(items) { item in
                 let selected = item == selection
                 Button {
@@ -489,14 +490,17 @@ struct PillTabs<T: Hashable & Identifiable>: View {
                         .font(theme.font(small ? 11 : 12, weight: selected ? .semibold : .medium))
                         .foregroundStyle(foreground(selected))
                         .lineLimit(1)
-                        .frame(maxWidth: theme == .minimal ? nil : .infinity)
+                        .fixedSize(horizontal: fitsLabels, vertical: false)
+                        .padding(.horizontal, fitsLabels ? 6 : 0)
+                        .frame(maxWidth: theme == .minimal && !fitsLabels ? nil : .infinity)
                         .padding(.vertical, small ? 5 : 6)
                         .background { if selected { highlight } }
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
-            if theme == .minimal { Spacer(minLength: 0) }
+            if theme == .minimal && !fitsLabels { Spacer(minLength: 0) }
         }
         .padding(theme == .minimal ? 0 : 3)
         .background { container }

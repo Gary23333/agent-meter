@@ -88,6 +88,20 @@ final class EFeaturesTests: XCTestCase {
         XCTAssertEqual(changed.comparableChange, "+20.0%")
     }
 
+    func testAllTimeKeepsRemoteUsageAcrossTheBeijingCutoff() throws {
+        let after = try XCTUnwrap(Fmt.parseDay("2026-12-02"))
+        let snap = Snapshot(.object(["collected_at": .object(["epoch_seconds": .number(after.timeIntervalSince1970)])]))
+        let stale = json(#"{"through_day":"2026-12-01","periods":{"all":{"device_count":2}}}"#)
+        let current = json(#"{"through_day":"2026-12-02"}"#)
+
+        XCTAssertFalse(LocalUsage.remoteProjectionMatchesSnapshotDay(stale, snapshot: snap))
+        XCTAssertEqual(LocalUsage.remoteForSnapshot(stale, snapshot: snap, period: .all), stale)
+        for period in [Period.today, .week, .month] {
+            XCTAssertNil(LocalUsage.remoteForSnapshot(stale, snapshot: snap, period: period))
+            XCTAssertEqual(LocalUsage.remoteForSnapshot(current, snapshot: snap, period: period), current)
+        }
+    }
+
     func testStatusFeedDecoding() {
         let feed = StatusFeed(json("""
         {"sources":[{"id":"codex","status":"stale","reason":"rpc_timeout",

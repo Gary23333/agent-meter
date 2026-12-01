@@ -12,7 +12,7 @@ bound. One price-table pass also prices each device on its own, so the usage
 page can show what every machine spent. Image counts and local credit spend
 are summed the same way, per period.
 """
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from .applications import app_id
@@ -29,20 +29,22 @@ def _day(epoch):
     return datetime.fromtimestamp(float(epoch), DISPLAY_ZONE).date().isoformat()
 
 
-def _rows(store):
-    """Remote usage rows only, newest first irrelevant: callers filter by date."""
+def remote_token_rows(store):
+    """Remote token rows shared by rolling totals and natural comparisons."""
     local = store.get("local_device") or ""
-    rows = []
     for device, row in remote_rows(store, "rows"):
-        # The header's device is authoritative; a row that claims another one
-        # (or this machine) is not counted.
-        if row.get("device") == local:
+        # Older stores may have no row-level device. A conflicting id is invalid.
+        if row.get("device") not in (None, device) or device == local:
             continue
-        date, model = row.get("date"), row.get("model")
-        if not isinstance(date, str) or len(date) != 10 or not isinstance(model, str) or not model:
+        day, model = row.get("date"), row.get("model")
+        if not isinstance(day, str) or len(day) != 10 or not isinstance(model, str) or not model:
             continue
-        rows.append((device, row))
-    return rows
+        try:
+            if date.fromisoformat(day).isoformat() != day:
+                continue
+        except ValueError:
+            continue
+        yield device, row
 
 
 def _in(date, start, end):
@@ -96,11 +98,13 @@ def _number(value):
 
 def _images(store, start, end, table):
     """Remote image_gen counts in a window, priced in the local table's currency."""
-    count, amounts = 0, {}
-    for _device, row in remote_rows(store, "images"):
+    by_device, amounts = {}, {}
+    for device, row in remote_rows(store, "images"):
         if not _in(row.get("date"), start, end):
             continue
-        count += int(_number(row.get("images")))
+        count = int(_number(row.get("images")))
+        if count > 0:
+            by_device[device] = by_device.get(device, 0) + count
         cost, currency = _number(row.get("estimated_cost")), row.get("currency")
         if cost and currency in {"USD", "CNY"}:
             amounts[currency] = amounts.get(currency, Decimal(0)) + Decimal(str(cost))
@@ -113,54 +117,61 @@ def _images(store, start, end, table):
                      amount * rate if currency == "USD" else amount / rate)
                     for currency, amount in amounts.items())
         cost = {"unit": table.currency, "amount": float(total)}
-    return {"count": count, "cost": cost}
+    return {"count": sum(by_device.values()), "cost": cost}, by_device
 
 
 def _credits(store, start, end):
     """Remote local-credit spend in a window, kept apart per unit."""
-    out = {}
-    for _device, row in remote_rows(store, "credits"):
+    out, by_device = {}, {}
+    for device, row in remote_rows(store, "credits"):
         if not _in(row.get("date"), start, end):
             continue
         unit = row.get("unit")
         if not isinstance(unit, str) or not unit:
             continue
-        entry = out.setdefault(unit, {"credits": 0.0, "requests": 0})
-        entry["credits"] += _number(row.get("credits"))
-        entry["requests"] += int(_number(row.get("requests")))
-    return out
+        credits, requests = _number(row.get("credits")), int(_number(row.get("requests")))
+        if credits <= 0 and requests <= 0:
+            continue
+        for totals in (out, by_device.setdefault(device, {})):
+            entry = totals.setdefault(unit, {"credits": 0.0, "requests": 0})
+            entry["credits"] += credits
+            entry["requests"] += requests
+    return out, by_device
 
 
-def usage_periods(store, runtime_dir, now):
-    """Per-period remote totals/groups plus a price-table estimate, or None."""
-    rows = _rows(store)
+def usage_periods(store, runtime_dir, now, *, snapshot_at=None, fx_rate=None):
+    """Remote usage at the local snapshot's date, with unbounded history up to now."""
+    rows = list(remote_token_rows(store))
     has_media = any(next(remote_rows(store, name), None) is not None for name in ("images", "credits"))
     if not rows and not has_media:
         return None
     from .prices import estimate_source_cost, load_prices
 
-    table = load_prices(runtime_dir)
+    table = load_prices(runtime_dir, fx_rate=fx_rate)
     today = _day(now)
-    starts = {}
+    through = snapshot_at if snapshot_at is not None else now
+    through_day = _day(through)
+    bounds = {}
     window_rows = {}
     for period in PERIODS:
-        start, _ = period_bounds(now, period)
-        starts[period] = _day(start) if start is not None else None
-        window_rows[period] = [pair for pair in rows if _in(pair[1].get("date"), starts[period], today)]
+        start, _ = period_bounds(through, period)
+        bounds[period] = (_day(start) if start is not None else None, today if period == "all" else through_day)
+        window_rows[period] = [pair for pair in rows if _in(pair[1].get("date"), *bounds[period])]
     windows = {period: _aggregate(own) for period, own in window_rows.items()}
     # Every device's own groups per period, priced in the same pass.
     per_device = {}
     for period in PERIODS:
         for device in windows[period]["devices"]:
             per_device[(device, period)] = _aggregate(
-                [pair for pair in window_rows[period] if pair[0] == device])["groups"]
+                [pair for pair in window_rows[period] if pair[0] == device])
 
     def device_key(device, period):
         return "device:" + device + ":" + period
 
     tokens_metric = {"status": "available",
                      "value": {"periods": {**{p: {"groups": w["groups"]} for p, w in windows.items()},
-                                          **{device_key(d, p): {"groups": g} for (d, p), g in per_device.items()}}}}
+                                          **{device_key(d, p): {"groups": usage["groups"]}
+                                             for (d, p), usage in per_device.items()}}}}
     cost = estimate_source_cost(tokens_metric, table) if table is not None else None
     cost_value = (cost or {}).get("value") or {}
     cost_periods = cost_value.get("periods") or {}
@@ -174,7 +185,7 @@ def usage_periods(store, runtime_dir, now):
     out = {}
     for period in PERIODS:
         window = windows[period]
-        start = starts[period]
+        start, end = bounds[period]
         group_cost = cost_periods.get(period) or {}
         priced = amount(period)
         own = window_rows[period]
@@ -182,11 +193,17 @@ def usage_periods(store, runtime_dir, now):
         unmatched = group_cost.get("unmatched_models")
         if unmatched is None:
             unmatched = sorted({group["model"] for group in window["groups"] if group["total_tokens"] > 0})
+        images, device_images = _images(store, start, end, table)
+        credits, device_credits = _credits(store, start, end)
+        devices = set(window["devices"]) | device_images.keys()
+        all_devices = sorted(devices | device_credits.keys())
+        device_totals = {device: per_device.get((device, period), {}).get("totals", {}) for device in all_devices}
         out[period] = {
             "totals": window["totals"],
             "groups": window["groups"],
-            "devices": window["devices"],
-            "device_count": len(window["devices"]),
+            "through_day": end,
+            "devices": sorted(devices),
+            "device_count": len(devices),
             "rows": len(own),
             "unmatched_models": unmatched,
             "cost": {"unit": unit, "amount": priced,
@@ -196,11 +213,13 @@ def usage_periods(store, runtime_dir, now):
                      "unsplit_models": group_cost.get("unsplit_models") or [],
                      "peak_window": peak_window} if cost is not None and priced is not None else None,
             "by_device": [{"device": device,
-                           "total_tokens": sum(_number(row.get("total_tokens")) for d, row in own if d == device),
-                           "requests": sum(int(_number(row.get("requests"))) for d, row in own if d == device),
-                           "amount": amount(device_key(device, period))}
-                          for device in window["devices"]],
-            "images": _images(store, start, today, table),
-            "credits": _credits(store, start, today),
+                           "total_tokens": device_totals[device].get("total_tokens"),
+                           "requests": device_totals[device].get("requests"),
+                           "amount": amount(device_key(device, period)),
+                           "images": device_images.get(device, 0),
+                           "credits": device_credits.get(device, {})}
+                          for device in all_devices],
+            "images": images,
+            "credits": credits,
         }
-    return {"schema": 1, "through_day": today, "device_count": len({device for device, _ in rows}), "periods": out}
+    return {"schema": 1, "through_day": through_day, "device_count": out["all"]["device_count"], "periods": out}

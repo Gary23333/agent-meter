@@ -14,7 +14,7 @@ enum Period: String, CaseIterable, Identifiable {
     }
 }
 
-/// Local token history across every ledger: what was consumed, by which app and model.
+/// Usage across this Mac and its synced devices, by app and model.
 struct UsageView: View {
     let snapshot: Snapshot
     let now: Date
@@ -26,7 +26,10 @@ struct UsageView: View {
     /// card can label each machine.
     var syncDevices: [JSON] = []
     var localDeviceName: String = ""
+    var syncConfigured = false
+    var syncHistoryLoaded = false
     @AppStorage("usagePeriod") private var periodRaw = Period.today.rawValue
+    @Environment(\.panelTheme) private var theme
 
     private var period: Period { Period(rawValue: periodRaw) ?? .today }
     private var matchingRemoteUsage: JSON? {
@@ -34,9 +37,13 @@ struct UsageView: View {
     }
 
     private var remoteDevices: Int { Int(matchingRemoteUsage?["periods"][period.rawValue]["device_count"].double ?? 0) }
-    private var scopeLabel: String {
-        if remoteDevices > 0 { return "全部设备 · 含 \(remoteDevices) 台其他设备" }
-        return (matchingRemoteUsage?["periods"][period.rawValue]["images"]["count"].double ?? 0) > 0 ? "全部设备" : "仅本机"
+    private var scopeDetail: String {
+        if remoteDevices > 0 { return "本机 + \(remoteDevices) 台云设备" }
+        if !syncConfigured { return "已接入 1 台本机" }
+        if !syncHistoryLoaded || (remoteUsage?.isNull == false && matchingRemoteUsage == nil) {
+            return "云设备用量待同步"
+        }
+        return "本时段暂无云设备用量"
     }
 
     /// This machine and each synced device, for the selected period. Only the
@@ -47,42 +54,47 @@ struct UsageView: View {
         let window = remote["periods"][period.rawValue]
         guard !window["by_device"].array.isEmpty else { return [] }
         var rows: [DeviceTotal] = []
-        if let local = LocalUsage.merged(snapshot: snapshot, period: period) {
+        let local = LocalUsage.merged(snapshot: snapshot, period: period)
+        let localImages = LocalUsage.imageUsage(snapshot: snapshot, remote: nil, period: period)?.images ?? 0
+        if local != nil || localImages > 0 {
             rows.append(DeviceTotal(id: "local", name: localDeviceName.isEmpty ? "本机" : localDeviceName, isLocal: true,
-                                    tokens: local["totals"]["total_tokens"].double ?? 0,
-                                    costs: local["local_cost"].object.compactMapValues { $0.double }))
+                                    tokens: local?["totals"]["total_tokens"].double,
+                                    costs: local?["local_cost"].object.compactMapValues { $0.double } ?? [:],
+                                    images: localImages))
         }
         let unit = window["cost"]["unit"].string
         for entry in window["by_device"].array {
             guard let id = entry["device"].string, id != "local" else { continue }
+            let tokens = entry["total_tokens"].double
+            let images = entry["images"].double ?? 0
+            guard tokens != nil || images > 0 else { continue }
             let name = syncDevices.first { $0["device"].string == id }?["name"].string ?? ""
             var costs: [String: Double] = [:]
             if let unit, let amount = entry["amount"].double { costs[unit] = amount }
             rows.append(DeviceTotal(id: id, name: SyncConfigurationStore.label(name: name, device: id),
-                                    isLocal: false, tokens: entry["total_tokens"].double ?? 0, costs: costs))
+                                    isLocal: false, tokens: tokens, costs: costs, images: images))
         }
-        return rows.sorted { $0.tokens > $1.tokens }
+        return rows.sorted {
+            if $0.tokens != $1.tokens { return ($0.tokens ?? -1) > ($1.tokens ?? -1) }
+            if $0.images != $1.images { return $0.images > $1.images }
+            return $0.id < $1.id
+        }
     }
 
     var body: some View {
+        let remote = matchingRemoteUsage
+        let usage = LocalUsage.mergedAll(snapshot: snapshot, remote: remote, period: period)
+        let images = LocalUsage.imageUsage(snapshot: snapshot, remote: remote, period: period)
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                PillTabs(items: Period.allCases, title: { $0.label },
-                         selection: Binding(get: { period }, set: { periodRaw = $0.rawValue }), small: true)
-                Spacer(minLength: 4)
-                Text(scopeLabel).font(.system(size: 10)).foregroundStyle(.secondary)
-                IconButton(symbol: "square.and.arrow.up", help: "生成用量报告与分享图") {
-                    ReportWindow.show()
-                }
-            }
+            toolbar
 
             if let budget, budget.showsProgress {
                 BudgetProgressRow(budget: budget)
             }
 
-            if let data = LocalUsage.mergedAll(snapshot: snapshot, remote: matchingRemoteUsage, period: period) {
-                PeriodSummary(data: data, history: snapshot.history, snapshot: snapshot, period: period, now: now,
-                              devices: deviceTotals, remoteUsage: matchingRemoteUsage)
+            if usage != nil || (images?.images ?? 0) > 0 {
+                PeriodSummary(data: usage ?? .null, history: snapshot.history, snapshot: snapshot, now: now,
+                              devices: deviceTotals, images: images)
             } else {
                 Card {
                     Label(Catalog.reason(snapshot.history?.reason ?? "database_not_found"), systemImage: "tray")
@@ -92,6 +104,51 @@ struct UsageView: View {
 
             PeriodCompareCard()
         }
+    }
+
+    private var toolbar: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 8) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        scopeTitle
+                        scopeSubtitle
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        scopeTitle
+                        scopeSubtitle
+                    }
+                }
+                Spacer(minLength: 0)
+                Button {
+                    ReportWindow.show(period: period)
+                } label: {
+                    Label("分享", systemImage: "square.and.arrow.up")
+                        .font(theme.font(11, weight: .semibold))
+                        .themeForeground()
+                        .fixedSize()
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 28)
+                        .background(Color.primary.opacity(0.055), in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.6))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("分享用量报告")
+                .help("生成用量报告与分享图")
+            }
+            PillTabs(items: Period.allCases, title: { $0 == .all ? "全部时间" : $0.label },
+                     selection: Binding(get: { period }, set: { periodRaw = $0.rawValue }), small: true)
+        }
+    }
+
+    private var scopeTitle: some View {
+        Label("全部设备", systemImage: "icloud")
+            .font(theme.font(11, weight: .semibold)).themeForeground()
+    }
+
+    private var scopeSubtitle: some View {
+        Text(scopeDetail).font(theme.font(10)).themeForeground(.secondary)
     }
 }
 
@@ -107,8 +164,9 @@ private struct DeviceTotal: Identifiable {
     let id: String
     let name: String
     let isLocal: Bool
-    var tokens: Double
-    var costs: [String: Double]
+    let tokens: Double?
+    let costs: [String: Double]
+    let images: Double
 }
 
 /// Measure wrapped card content at the actual column width, then give both
@@ -146,11 +204,9 @@ private struct PeriodSummary: View {
     let data: JSON
     let history: Source?
     let snapshot: Snapshot
-    let period: Period
     let now: Date
     var devices: [DeviceTotal] = []
-    /// The other devices' usage projection; read here for their image counts.
-    var remoteUsage: JSON? = nil
+    var images: LocalUsage.ImageUsage? = nil
     @Environment(\.panelTheme) private var theme
 
     private var totals: JSON { data["totals"] }
@@ -164,13 +220,17 @@ private struct PeriodSummary: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            hero
+            if !data.isNull { hero }
             imageCard
-            composition
-            byApp
+            if !data.isNull {
+                composition
+                byApp
+            }
             byDevice
-            topModels
-            footnote
+            if !data.isNull {
+                topModels
+                footnote
+            }
         }
     }
 
@@ -223,7 +283,7 @@ private struct PeriodSummary: View {
     /// API-equivalent estimate is deliberately separate from the token cost
     /// card above.
     @ViewBuilder private var imageCard: some View {
-        if let use = LocalUsage.imageUsage(snapshot: snapshot, remote: remoteUsage, period: period), use.images > 0 {
+        if let use = images, use.images > 0 {
             let tint = theme.tint(Catalog.brand("codex").tint)
             let points = use.localDailyBuckets.compactMap { bucket -> (day: Date, images: Double)? in
                 guard let day = Fmt.parseDay(bucket["date"].string), let count = bucket["images"].double, count > 0 else { return nil }
@@ -412,13 +472,21 @@ private struct PeriodSummary: View {
                                     .background(Capsule().fill(Color.primary.opacity(0.08)))
                             }
                             Spacer(minLength: 4)
-                            Text(costLabel(d.costs)).font(theme.font(11, weight: .medium)).themeForeground(.secondary).monospacedDigit()
-                                .lineLimit(1).minimumScaleFactor(0.75).frame(width: 56, alignment: .trailing)
-                            Text(Fmt.tokens(d.tokens))
-                                .font(.system(size: 12, weight: .semibold, design: theme.numberDesign))
-                                .monospacedDigit().themeForeground().lineLimit(1).minimumScaleFactor(0.75).frame(width: 64, alignment: .trailing)
+                            if let tokens = d.tokens {
+                                Text(costLabel(d.costs)).font(theme.font(11, weight: .medium)).themeForeground(.secondary).monospacedDigit()
+                                    .lineLimit(1).minimumScaleFactor(0.75).frame(width: 56, alignment: .trailing)
+                                Text(Fmt.tokens(tokens))
+                                    .font(.system(size: 12, weight: .semibold, design: theme.numberDesign))
+                                    .monospacedDigit().themeForeground().lineLimit(1).minimumScaleFactor(0.75).frame(width: 64, alignment: .trailing)
+                            }
                         }
-                        Meter(fraction: d.tokens / max(top, 1), tint: theme.tint(d.isLocal ? local : other), height: 5)
+                        if d.images > 0 {
+                            Text("生图 \(Fmt.grouped(d.images)) 张")
+                                .font(theme.font(10)).themeForeground(.secondary)
+                        }
+                        if let tokens = d.tokens {
+                            Meter(fraction: tokens / max(top, 1), tint: theme.tint(d.isLocal ? local : other), height: 5)
+                        }
                     }
                 }
             }
@@ -557,12 +625,17 @@ enum LocalUsage {
     }
 
     static func remoteForSnapshot(_ remote: JSON?, snapshot: Snapshot, period: Period) -> JSON? {
+        if period == .all { return remote }
         guard !restoredLegacyWindow(snapshot: snapshot, period: period) else { return nil }
+        return remoteProjectionMatchesSnapshotDay(remote, snapshot: snapshot) ? remote : nil
+    }
+
+    static func remoteProjectionMatchesSnapshotDay(_ remote: JSON?, snapshot: Snapshot) -> Bool {
         if let through = Fmt.parseDay(remote?["through_day"].string), let collected = snapshot.collectedAt,
            !Fmt.calendar.isDate(collected, inSameDayAs: through) {
-            return nil
+            return false
         }
-        return remote
+        return true
     }
 
     private static let mergedCache = LocalUsageMergedCache()

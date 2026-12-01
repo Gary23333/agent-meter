@@ -133,8 +133,9 @@ def make_server(service,token,port=8769):
                         table=load_prices(runtime,"CNY",fx_rate=rate_from(data))
                         kind=route.path.rsplit("/",1)[-1]
                         if route.path.startswith("/v1/periods/all-devices/"):
-                            from .sync_store import load_store, remote_rows
-                            remotes=[row for _,row in remote_rows(load_store(runtime),"rows")]
+                            from .sync_store import load_store
+                            from .sync_usage import remote_token_rows
+                            remotes=[row for _,row in remote_token_rows(load_store(runtime))]
                             report=compute_period_report(data,table,now,kind,remote_usage=remotes)
                         else:
                             report=compute_period_report(data,table,now,kind)
@@ -183,6 +184,7 @@ def make_server(service,token,port=8769):
                     from .sync_payload import card_tally, quota_rows, usage_rows
                     from .sync_quota import series as local_quota_series
                     from .sync_usage import usage_periods
+                    from .exchange_rates import rate_from
                     runtime=service.config["runtime_dir"]
                     # Remote history is available before first collection. Use
                     # only current-process data to match local account rows.
@@ -192,6 +194,10 @@ def make_server(service,token,port=8769):
                     # The service's clock, never the wall clock: the same
                     # "now" as the snapshot the rows are projected from.
                     now=service.clock()
+                    display=service.snapshot_for_display() or {}
+                    snapshot_at=(display.get("collected_at") or {}).get("epoch_seconds")
+                    if type(snapshot_at) not in (int, float) or not 0 <= snapshot_at <= now:
+                        snapshot_at=None
                     local_quota=quota_rows(data,now)
                     # Keyless accounts are matched by their quota for every account view.
                     accounts=resolve_accounts(store,local_quota)
@@ -208,7 +214,8 @@ def make_server(service,token,port=8769):
                                         "credits":day_history(store,"credits"),
                                         "cards":card_history(store,card_tally(data)),
                                         "devices":device_summaries(store),
-                                        "usage":usage_periods(store,runtime,now)})
+                                        "usage":usage_periods(store,runtime,now,snapshot_at=snapshot_at,
+                                                              fx_rate=rate_from(display))})
                 except Exception:
                     self.send_json(500,{"error":"sync_history_failed"})
                 return

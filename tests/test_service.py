@@ -304,6 +304,32 @@ class HTTPTests(unittest.TestCase):
             self.assertTrue(data['served_from_cache'])
             self.assertEqual(data['sources'][0]['metrics']['quota']['value'][0]['remaining_percent'],90)
 
+    def test_sync_history_uses_the_display_snapshot_day_until_collection_advances(self):
+        from datetime import datetime
+
+        from agent_meter.model import DISPLAY_ZONE
+        from agent_meter.sync_store import replace_device
+
+        now = datetime(2026, 12, 1, 23, 58, tzinfo=DISPLAY_ZONE).timestamp()
+        self.service.clock = lambda: now
+        self.service.get()
+        now += 300
+        peer = 'b' * 32
+        replace_device(self.tmp.name, {'device': peer, 'rows': [
+            {'date': '2026-12-01', 'device': peer, 'model': 'glm-5.3', 'total_tokens': 10},
+            {'date': '2026-12-02', 'device': peer, 'model': 'glm-5.3', 'total_tokens': 20},
+        ]})
+        with self.request('/v1/sync/history') as response:
+            usage = json.load(response)['usage']
+        self.assertEqual(usage['through_day'], '2026-12-01')
+        self.assertEqual(usage['periods']['today']['totals']['total_tokens'], 10)
+        self.assertEqual(usage['periods']['all']['totals']['total_tokens'], 30)
+        self.service.get()
+        with self.request('/v1/sync/history') as response:
+            usage = json.load(response)['usage']
+        self.assertEqual(usage['through_day'], '2026-12-02')
+        self.assertEqual(usage['periods']['today']['totals']['total_tokens'], 20)
+
     def test_origin_and_rebinding_denied(self):
         for headers in [{'Origin':'https://example.com'},{'Host':'attacker.invalid'}]:
             with self.assertRaises(urllib.error.HTTPError) as ctx:self.request('/v1/snapshot',**headers)

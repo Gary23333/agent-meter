@@ -323,6 +323,8 @@ Qoder 的活动只能用桌面客户端凭据领取，网页 cookie 领不了。
 
 `GET /v1/snapshot/cached` 仅读取最新快照。后端重启后可用磁盘上次数据渲染首屏，响应包含 `restored_from_disk=true`，之前读取成功的来源标为旧数据。缺少可用快照时返回 `404 snapshot_not_cached`。项目、数据状态和周期对照也使用已采集的数据，同步历史在首次采集前即可读取其他设备的记录。
 
+`GET /v1/sync/history` 的 `usage` 只汇总其他设备，客户端与本机快照相加。今日、7 天和 30 天的 `through_day` 对齐本机快照的北京时间日期，全部历史含截至服务当前日期的已同步记录。各周期的 `devices` 和 `device_count` 统计有 Token 或生图记录的其他设备。`by_device` 也保留旧积分记录，未提供 Token 记录的设备返回 `total_tokens=null` 和 `requests=null`。
+
 ## 续费字段（schema 2）
 
 - `renewal_time.value`：`date`（YYYY-MM-DD）、`precision=day`、`timezone`、`event=renewal`、`origin=provider|user`。日精度不返回编造的 UTC 扣款瞬间。

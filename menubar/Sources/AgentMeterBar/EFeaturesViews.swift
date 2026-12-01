@@ -255,8 +255,7 @@ struct PeriodCompareCard: View {
     @Environment(UsageStore.self) private var store
     @AppStorage("periodCompareKind") private var kind = "week"
 
-    private var remoteUsage: JSON? { store.syncHistory?["usage"] }
-    private var scope: UsageScope { remoteUsage?.isNull == false ? .allDevices : .local }
+    private let scope: UsageScope = .allDevices
     private var report: PeriodReport? { store.periodReport(kind: kind, scope: scope) }
 
     var body: some View {
@@ -305,7 +304,7 @@ struct PeriodCompareCard: View {
             }
         }
         .task(id: kind) { await store.loadReport(kind: kind, scope: scope) }
-        .onChange(of: remoteUsage) { Task { await store.loadReport(kind: kind, scope: scope, force: true) } }
+        .onChange(of: store.syncHistory?["rows"]) { Task { await store.loadReport(kind: kind, scope: scope, force: true) } }
         .onChange(of: store.snapshot?.identity) { Task { await store.loadReport(kind: kind, scope: scope, force: true) } }
     }
 

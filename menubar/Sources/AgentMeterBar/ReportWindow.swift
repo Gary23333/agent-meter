@@ -15,7 +15,10 @@ enum ReportWindow {
         }
     }
 
-    static func show() {
+    static func show(period: Period? = nil) {
+        // The report and the usage panel share this setting, including while
+        // the report window already exists.
+        if let period { UserDefaults.standard.set(period.rawValue, forKey: "usagePeriod") }
         if window == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 800),
                              styleMask: [.titled, .closable, .resizable, .miniaturizable],
