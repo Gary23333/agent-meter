@@ -1,5 +1,13 @@
 import SwiftUI
 
+enum UsageScope: String, CaseIterable, Identifiable {
+    case local, allDevices
+
+    var id: String { rawValue }
+    var label: String { self == .local ? "本机" : "全部设备" }
+    var routePrefix: String { self == .local ? "" : "all-devices/" }
+}
+
 /// 报告与分享卡共用消耗页的多设备汇总。
 struct ReportData {
     struct CostPart: Identifiable {
@@ -33,7 +41,11 @@ struct ReportData {
     let hasTokenUsage: Bool
     let deepseek: LocalUsage.DeepSeekPeak
     let period: Period
+    let scope: UsageScope
     let generatedAt: Date
+    let usageThrough: Date
+    let restoredFromDisk: Bool
+    let restoredLegacyWindow: Bool
     let totalTokens: Double
     let requests: Double
     let freshInput: Double
@@ -55,7 +67,7 @@ struct ReportData {
     let appCount: Int
     let periodStatus: String?
 
-    var scopeLabel: String { hasSyncedUsage ? "多设备消耗" : "本机消耗" }
+    var scopeLabel: String { scope == .local ? "本机消耗" : scope.label }
 
     var dateRange: String {
         let formatter = DateFormatter()
@@ -66,12 +78,12 @@ struct ReportData {
         let days: Int
         switch period {
         case .today: days = 0
-        case .week: days = 6
-        case .month: days = 29
-        case .all: return "全部历史 · 截至 " + formatter.string(from: generatedAt)
+        case .week: days = restoredLegacyWindow ? 7 : 6
+        case .month: days = restoredLegacyWindow ? 30 : 29
+        case .all: return "全部历史 · 截至 " + formatter.string(from: usageThrough)
         }
-        let end = formatter.string(from: generatedAt)
-        let start = formatter.string(from: calendar.date(byAdding: .day, value: -days, to: generatedAt) ?? generatedAt)
+        let end = formatter.string(from: usageThrough)
+        let start = formatter.string(from: calendar.date(byAdding: .day, value: -days, to: usageThrough) ?? usageThrough)
         return days == 0 ? end : start + " — " + end
     }
 
@@ -87,7 +99,10 @@ struct ReportData {
         return "未计价：" + names + more + "，费用为下界"
     }
 
-    static func build(snapshot: Snapshot, remote: JSON? = nil, period: Period, now: Date) -> ReportData? {
+    static func build(snapshot: Snapshot, remote: JSON? = nil, period: Period,
+                      scope: UsageScope = .allDevices, now: Date) -> ReportData? {
+        let selectedRemote = scope == .allDevices ? remote : nil
+        let remote = LocalUsage.remoteForSnapshot(selectedRemote, snapshot: snapshot, period: period)
         let imageUsage = LocalUsage.imageUsage(snapshot: snapshot, remote: remote, period: period)
         let merged = LocalUsage.mergedAll(snapshot: snapshot, remote: remote, period: period)
         guard merged != nil || imageUsage != nil else { return nil }
@@ -105,7 +120,7 @@ struct ReportData {
         // 按应用聚合
         var appMap: [String: (tokens: Double, requests: Double, costs: [String: Double])] = [:]
         for g in data["groups"].array {
-            let app = g["app"].string ?? "其他"
+            let app = Catalog.applicationID(g["app"].string ?? "其他")
             var row = appMap[app] ?? (0, 0, [:])
             row.tokens += g["total_tokens"].double ?? 0
             row.requests += g["requests"].double ?? 0
@@ -128,7 +143,7 @@ struct ReportData {
         var modelMap: [String: Bucket] = [:]
         for g in data["groups"].array {
             let raw = g["model"].string ?? "未知模型"
-            let app = g["app"].string ?? ""
+            let app = Catalog.applicationID(g["app"].string ?? "")
             let key = app + "\u{1}" + Catalog.modelKey(raw)
             var bucket = modelMap[key] ?? Bucket(name: Catalog.modelLabel(raw), app: app, tokens: 0, costs: [:])
             bucket.tokens += g["total_tokens"].double ?? 0
@@ -154,7 +169,8 @@ struct ReportData {
         }
 
         let hasSyncedTokens = (data["remote_tokens"].double ?? 0) > 0
-        let hasSyncedUsage = hasSyncedTokens || (imageUsage?.remoteImages ?? 0) > 0
+        let hasSyncedUsage = hasSyncedTokens || (data["remote_requests"].double ?? 0) > 0
+            || (imageUsage?.remoteImages ?? 0) > 0
         var sourceNames = data["includes_local"].array.compactMap(\.string).map { Catalog.brand($0).name }
         if let imageUsage, imageUsage.localStatus != nil, imageUsage.remoteImages == 0 || imageUsage.images > imageUsage.remoteImages {
             sourceNames.append("Codex 生图")
@@ -166,11 +182,16 @@ struct ReportData {
             sourceNote = "数据来自 " + sourceNames.joined(separator: "、") + " 本机记录"
         }
         if hasSyncedTokens { sourceNote += " · 同步 Token 费用按谷价估算" }
+        let restored = snapshot.raw["restored_from_disk"].bool == true
+        if restored { sourceNote += " · 使用上次采集记录" }
+        if selectedRemote?.isNull == false && remote == nil { sourceNote += " · 等待统计周期对齐" }
         if let n = totals["unclassified"].double, n > 0 { sourceNote += " · " + Fmt.tokens(n) + " Token 未拆分、未估价" }
         let reasoning = totals["reasoning"].double ?? 0
         return ReportData(imageUsage: imageUsage, hasTokenUsage: merged != nil,
                           deepseek: LocalUsage.deepseekPeak(data: data),
-                          period: period, generatedAt: now,
+                          period: period, scope: scope, generatedAt: now,
+                          usageThrough: snapshot.collectedAt ?? now, restoredFromDisk: restored,
+                          restoredLegacyWindow: LocalUsage.restoredLegacyWindow(snapshot: snapshot, period: period),
                           totalTokens: total,
                           requests: totals["requests"].double ?? 0,
                           freshInput: totals["fresh_input"].double ?? 0,

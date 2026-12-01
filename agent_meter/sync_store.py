@@ -10,9 +10,12 @@ snapshot, never from this file.
 import json
 import re
 from pathlib import Path
+from threading import RLock
 
 STORE_NAME = "synced-history.json"
 STORE_SCHEMA = 1
+_STORE_LOCK = RLock()
+_DEVICE_ID = re.compile(r"[0-9a-f]{32}")
 # Row sections of a device's bucket. A bucket written before a section existed
 # simply lacks it, so every reader goes through ``section()``.
 SECTIONS = ("rows", "quota", "quota_history", "accounts", "rewards", "images", "credits")
@@ -63,14 +66,15 @@ def set_local_device(runtime_dir, device):
     """Remember which device this installation is."""
     if not isinstance(device, str) or not device:
         return load_store(runtime_dir)
-    store = load_store(runtime_dir)
-    if store["local_device"] != device:
-        store["local_device"] = device
-        try:
-            save_store(runtime_dir, store)
-        except OSError:
-            pass
-    return store
+    with _STORE_LOCK:
+        store = load_store(runtime_dir)
+        if store["local_device"] != device:
+            store["local_device"] = device
+            try:
+                save_store(runtime_dir, store)
+            except OSError:
+                pass
+        return store
 
 
 def replace_device(runtime_dir, record, local_device=None):
@@ -79,33 +83,66 @@ def replace_device(runtime_dir, record, local_device=None):
     A payload from this device is dropped: the local snapshot is authoritative
     for it, and storing it would let a stale copy shadow the live numbers.
     """
-    store = load_store(runtime_dir)
-    device = record.get("device")
-    if not isinstance(device, str) or not device:
-        raise ValueError("invalid_device")
-    if local_device and device == local_device:
-        return store
-    bucket = {name: list(record.get(name) or []) for name in SECTIONS}
-    bucket.update({
-        "cards": dict(record.get("cards") or {}),
-        "settings": dict(record.get("settings") or {}),
-        "settings_times": dict(record.get("settings_times") or {}),
-        "name": record.get("name") or "",
-        "app_version": record.get("app_version") or "",
-        "generated_at": record.get("generated_at"),
-        "updated_at": record.get("updated_at"),
-    })
-    store["devices"][device] = bucket
-    return save_store(runtime_dir, store)
+    with _STORE_LOCK:
+        store = load_store(runtime_dir)
+        device = record.get("device")
+        if not isinstance(device, str) or not device:
+            raise ValueError("invalid_device")
+        if local_device and device == local_device:
+            return store
+        bucket = {name: list(record.get(name) or []) for name in SECTIONS}
+        bucket.update({
+            "cards": dict(record.get("cards") or {}),
+            "settings": dict(record.get("settings") or {}),
+            "settings_times": dict(record.get("settings_times") or {}),
+            "name": record.get("name") or "",
+            "app_version": record.get("app_version") or "",
+            "generated_at": record.get("generated_at"),
+            "updated_at": record.get("updated_at"),
+            "uploaded_at": store["devices"].get(device, {}).get("uploaded_at"),
+        })
+        store["devices"][device] = bucket
+        return save_store(runtime_dir, store)
 
 
 def forget_device(runtime_dir, device, local_device=None):
     """Drop one remote device (the user removed it from the space)."""
-    store = load_store(runtime_dir)
-    if local_device and device == local_device:
-        raise ValueError("own_device")
-    store["devices"].pop(device, None)
-    return save_store(runtime_dir, store)
+    with _STORE_LOCK:
+        store = load_store(runtime_dir)
+        if local_device and device == local_device:
+            raise ValueError("own_device")
+        store["devices"].pop(device, None)
+        return save_store(runtime_dir, store)
+
+
+def reconcile_devices(runtime_dir, local_device, devices):
+    """Reconcile a successfully read manifest and stamp only imported payloads."""
+    if not isinstance(local_device, str) or not _DEVICE_ID.fullmatch(local_device):
+        raise ValueError("invalid_device")
+    if not isinstance(devices, list) or len(devices) > 128:
+        raise ValueError("invalid_device_manifest")
+    active = {}
+    for entry in devices:
+        if not isinstance(entry, dict):
+            raise ValueError("invalid_device_manifest")
+        device, uploaded = entry.get("device"), entry.get("uploaded_at")
+        if not isinstance(device, str) or not _DEVICE_ID.fullmatch(device) or device in active:
+            raise ValueError("invalid_device_manifest")
+        if uploaded is not None and (type(uploaded) not in (int, float) or not 0 < uploaded <= 253402300799):
+            raise ValueError("invalid_upload_time")
+        active[device] = uploaded
+    if local_device not in active:
+        raise ValueError("local_device_missing")
+    with _STORE_LOCK:
+        store = load_store(runtime_dir)
+        before = store["devices"]
+        retained = {key: {**bucket, "uploaded_at": active[key]} if active[key] is not None else bucket
+                    for key, bucket in before.items() if key in active and key != local_device}
+        if retained != before or store["local_device"] != local_device:
+            store["devices"] = retained
+            store["local_device"] = local_device
+            save_store(runtime_dir, store)
+        return sorted(set(before) - set(retained))
 
 
 def reset(runtime_dir):
@@ -114,9 +151,10 @@ def reset(runtime_dir):
     The local device id stays: it is who this installation is, not something
     another device may repoint.
     """
-    store = load_store(runtime_dir)
-    store["devices"] = {}
-    return save_store(runtime_dir, store)
+    with _STORE_LOCK:
+        store = load_store(runtime_dir)
+        store["devices"] = {}
+        return save_store(runtime_dir, store)
 
 
 def remote_rows(store, name):
@@ -428,5 +466,6 @@ def device_summaries(store):
                           and isinstance(row.get("images"), int)),
             "generated_at": bucket.get("generated_at"),
             "updated_at": bucket.get("updated_at"),
+            "uploaded_at": bucket.get("uploaded_at"),
         })
     return out

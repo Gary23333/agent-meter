@@ -1,7 +1,9 @@
 import tempfile
 import unittest
+from datetime import datetime
 
 from agent_meter import sync_usage
+from agent_meter.model import DISPLAY_ZONE, period_bounds
 
 NOW = 1795082400  # 2026-11-19 18:00 Asia/Shanghai
 LOCAL = "a" * 32
@@ -42,6 +44,30 @@ class UsageTests(unittest.TestCase):
         self.assertIsNotNone(today["cost"])
         self.assertEqual(today["cost"]["unit"], "USD")
         self.assertGreater(float(today["cost"]["amount"]), 0)
+
+    def test_local_and_remote_share_beijing_calendar_boundaries(self):
+        now = datetime(2026, 12, 1, 18, tzinfo=DISPLAY_ZONE).timestamp()
+        rows = [row("2026-11-01"), row("2026-11-02"), row("2026-11-24"), row("2026-11-25"),
+                row("2026-12-01"), row("2026-12-02")]
+        store = self.store(rows)
+        store["devices"][REMOTE]["images"] = [{"date": entry["date"], "images": 1} for entry in rows]
+        with tempfile.TemporaryDirectory() as home:
+            usage = sync_usage.usage_periods(store, home, now)
+        for period, date, expected in (("today", "2026-12-01", 10), ("7d", "2026-11-25", 20),
+                                       ("30d", "2026-11-02", 40)):
+            start, end = period_bounds(now, period)
+            self.assertEqual(datetime.fromtimestamp(start, DISPLAY_ZONE).isoformat(), date + "T00:00:00+08:00")
+            self.assertEqual(end, now)
+            self.assertEqual(usage["periods"][period]["totals"]["total_tokens"], expected)
+            self.assertEqual(usage["periods"][period]["images"]["count"], expected // 10)
+        self.assertEqual(usage["periods"]["all"]["totals"]["total_tokens"], 50)
+        self.assertEqual(usage["periods"]["all"]["images"]["count"], 5)
+
+    def test_remote_unmatched_models_present_even_without_estimated_amount(self):
+        with tempfile.TemporaryDirectory() as home:
+            usage = sync_usage.usage_periods(self.store([row("2026-11-19", model="unpriced-remote-test")]), home, NOW)
+        self.assertIsNone(usage["periods"]["today"]["cost"])
+        self.assertEqual(usage["periods"]["today"]["unmatched_models"], ["unpriced-remote-test"])
 
     def test_no_remote_rows_is_none(self):
         self.assertIsNone(sync_usage.usage_periods({"schema": 1, "local_device": LOCAL, "devices": {}}, "", NOW))

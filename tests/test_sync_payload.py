@@ -52,6 +52,14 @@ class PayloadTests(unittest.TestCase):
         payload = build_payload(data, DEVICE, now=NOW)
         self.assertEqual(payload["usage"][0]["app"], "deepseek_harness")
 
+    def test_imported_ledger_keeps_each_application_and_normalizes_aliases(self):
+        data = snapshot([token_source("imported_history", [
+            daily("2026-11-09", "gpt-5.3-codex", app="codex"),
+            daily("2026-11-09", "deepseek-v3", app="dsh"),
+        ]), token_source("kimi#2", [daily("2026-11-09", "kimi-k2")])])
+        payload = build_payload(data, DEVICE, now=NOW)
+        self.assertEqual([row["app"] for row in payload["usage"]], ["codex", "deepseek_harness", "kimi"])
+
     def test_payload_never_carries_paths_or_labels(self):
         source = token_source("codex", [daily("2026-11-09", "gpt-5.3-codex")])
         source["diagnostics"] = {"reason": None, "store": "/Users/someone/.codex/sessions"}
@@ -363,6 +371,12 @@ class SyncRouteTests(unittest.TestCase):
         self.assertEqual(body["rows"], 1)
         self.assertTrue(body["stored"])
 
+        status, cold_history = self.call("GET", "/v1/sync/history")
+        self.assertEqual(status, 200)
+        self.assertEqual([r["date"] for r in cold_history["rows"]], ["2026-11-08"])
+        self.assertIsNone(self.service.peek())
+
+        self.service.get()
         status, history = self.call("GET", "/v1/sync/history")
         self.assertEqual(status, 200)
         self.assertEqual([r["date"] for r in history["rows"]], ["2026-11-09", "2026-11-08"])
@@ -396,6 +410,7 @@ class SyncRouteTests(unittest.TestCase):
         self.assertEqual(history["local_device"], DEVICE)
 
     def test_a_payload_with_bad_rows_cannot_wipe_a_device(self):
+        self.service.get()
         good = {"schema": 1, "device": "b" * 32,
                 "usage": [daily("2026-11-08", "m2.7", app="deepseek_harness")]}
         self.call("PUT", "/v1/sync/import", {"local_device": DEVICE, "payload": good})
@@ -406,6 +421,7 @@ class SyncRouteTests(unittest.TestCase):
         self.assertEqual(len(history["rows"]), 2)
 
     def test_reset_forgets_the_remote_devices(self):
+        self.service.get()
         remote = {"schema": 1, "device": "b" * 32, "usage": [daily("2026-11-08", "m2.7")]}
         self.call("PUT", "/v1/sync/import", {"local_device": DEVICE, "payload": remote})
         status, _ = self.call("POST", "/v1/sync/reset", {"device": DEVICE})

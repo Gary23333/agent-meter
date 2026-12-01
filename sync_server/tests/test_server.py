@@ -211,6 +211,22 @@ class BlobTests(ServiceTestCase):
         self.assertEqual(json.loads(body)["devices"], [])
 
 
+    def test_membership_removal_prevents_the_same_device_uploading_again(self):
+        space = self.create_space()
+        path = "/v1/sync/%s/%s" % (space, DEVICE)
+
+        def upload():
+            return self.call("PUT", path, b"data", token=self.token, content_type="application/octet-stream")
+
+        self.assertEqual(upload()[0], 200)
+        self.assertEqual(self.call("DELETE", path + "/membership", token=self.token)[0], 200)
+        status, body = upload()
+        self.assertEqual(status, 410)
+        self.assertEqual(json.loads(body)["error"], "device_removed")
+        self.call("DELETE", path, token=self.token)
+        self.assertEqual(upload()[0], 410)
+
+
 class AuthorizationTests(ServiceTestCase):
     def test_a_request_without_a_token_is_unauthorized(self):
         space = self.create_space()

@@ -232,7 +232,8 @@ internal sealed class SyncDialog : Form
         if (digits.Length != 6) { message.Text = "配对码应为六位数字。"; return; }
         string device = SyncPreferences.NewIdentifier();
         string? space = null, keyText = null, sas = null, failure = null;
-        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(CancellationToken.None);
+        using var cancellation = new CancellationTokenSource();
+        pairingCancellation = cancellation;
         SetWorking(true); message.Text = "正在查找配对码…";
         try
         {
@@ -241,7 +242,17 @@ internal sealed class SyncDialog : Form
                 ev =>
                 {
                     string name = StringField(ev, "event");
-                    if (name == "joined")
+                    if (name == "joining")
+                    {
+                        string code = StringField(ev, "sas");
+                        pairDone = false;
+                        pairCode.Text = "等待发起设备确认";
+                        pairSas.Text = code.Length == 6 ? "核对码 " + code[..3] + " " + code[3..] : "";
+                        pairHint.Text = "请核对发起设备上的安全码。";
+                        cancelPair.Text = "取消";
+                        pairing.Visible = true;
+                    }
+                    else if (name == "joined")
                     {
                         space = StringField(ev, "space_id"); keyText = StringField(ev, "master_key"); sas = StringField(ev, "sas");
                     }
@@ -249,6 +260,14 @@ internal sealed class SyncDialog : Form
                 }, cancellation.Token);
             if (failure is not null) { message.Text = "加入失败：" + Reason(failure); return; }
             if (space is null || keyText is null) { message.Text = "配对没有完成，请让另一台设备重新生成短码。"; return; }
+            if (string.IsNullOrEmpty(sas) ||
+                MessageBox.Show(this, "请确认两台设备显示相同的安全码：" + sas, "确认配对",
+                                MessageBoxButtons.YesNo, MessageBoxIcon.Question,
+                                MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+            {
+                CancelPairing();
+                return;
+            }
             byte[] key = Convert.FromBase64String(keyText);
             SyncSecrets.Save(space, key);
             config = new SyncPreferences(url, space, device, null);
@@ -263,7 +282,11 @@ internal sealed class SyncDialog : Form
         {
             message.Text = "加入失败：" + Reason(ex.Message);
         }
-        finally { SetWorking(false); }
+        finally
+        {
+            if (ReferenceEquals(pairingCancellation, cancellation)) pairingCancellation = null;
+            SetWorking(false);
+        }
     }
 
     async Task PairNewDeviceAsync()

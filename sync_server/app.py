@@ -81,6 +81,11 @@ CREATE TABLE IF NOT EXISTS blobs (
     PRIMARY KEY (space_id, device_id)
 );
 CREATE INDEX IF NOT EXISTS blobs_by_space ON blobs(space_id);
+CREATE TABLE IF NOT EXISTS revoked_devices (
+    space_id TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    PRIMARY KEY (space_id, device_id)
+);
 CREATE TABLE IF NOT EXISTS pair_slots (
     slot_id TEXT PRIMARY KEY,
     space_id TEXT NOT NULL,
@@ -156,6 +161,10 @@ class Store:
         size = len(ciphertext)
         with self._lock:
             connection = self._connection
+            if connection.execute(
+                "SELECT 1 FROM revoked_devices WHERE space_id=? AND device_id=?", (space_id, device_id)
+            ).fetchone():
+                raise ValueError("device_removed")
             devices = connection.execute(
                 "SELECT COUNT(*) FROM blobs WHERE space_id=?", (space_id,)).fetchone()[0]
             row = connection.execute(
@@ -198,6 +207,16 @@ class Store:
                                      (space_id, device_id))
             self._connection.commit()
         return True
+
+    def revoke_device(self, space_id, device_id):
+        """Block an enrolled device identifier from uploading again."""
+        with self._lock, self._connection:
+            self._connection.execute(
+                "INSERT OR IGNORE INTO revoked_devices (space_id, device_id) "
+                "SELECT space_id, device_id FROM blobs WHERE space_id=? AND device_id=?",
+                (space_id, device_id))
+            self._connection.execute(
+                "DELETE FROM blobs WHERE space_id=? AND device_id=?", (space_id, device_id))
 
     # Pair slots are the short-code handoff. The code only locates a slot;
     # the master key is sealed with a key both devices derive from an
@@ -740,7 +759,8 @@ def make_handler(store, clock=time.time):
                     info = store.put_blob(space_id, device_id, data)
                 except ValueError as exc:
                     code = str(exc)
-                    self.send_json(409 if code == "too_many_devices" else 413, {"error": code})
+                    status = {"too_many_devices": 409, "device_removed": 410}.get(code, 413)
+                    self.send_json(status, {"error": code})
                     return
                 self.send_json(200, info)
                 return
@@ -764,14 +784,17 @@ def make_handler(store, clock=time.time):
                 store.consume_pair_slot(slot["space_id"], slot_id)
                 self.send_json(200, {"slot_id": slot_id, "deleted": True})
                 return
-            if parts and parts[0] == "sync" and len(parts) == 3:
+            if parts and parts[0] == "sync" and (len(parts) == 3 or len(parts) == 4 and parts[3] == "membership"):
                 space_id, device_id = parts[1], parts[2]
                 if not ID_RE.match(space_id) or not ID_RE.match(device_id):
                     self.send_json(400, {"error": "invalid_identifier"})
                     return
                 if not self.authorize(space_id):
                     return
-                store.delete_blob(space_id, device_id)
+                if len(parts) == 4:
+                    store.revoke_device(space_id, device_id)
+                else:
+                    store.delete_blob(space_id, device_id)
                 self.send_json(200, {"device_id": device_id, "deleted": True})
                 return
             self.send_json(404, {"error": "not_found"})

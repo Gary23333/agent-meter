@@ -335,7 +335,7 @@ enum Catalog {
 
     static func appLabel(_ app: String) -> String {
         ["claude": "Claude", "codex": "Codex", "kimi": "Kimi Code", "kimi_desktop": "Kimi 桌面端", "gemini": "Gemini", "opencode": "OpenCode",
-         "mcode": "MiniMax Code", "grokbuild": "Grok Build", "pi": "Pi", "zcode": "ZCode", "workbuddy": "WorkBuddy",
+         "mcode": "MiniMax Code", "minimax_code": "MiniMax Code", "grokbuild": "Grok Build", "pi": "Pi", "zcode": "ZCode", "workbuddy": "WorkBuddy",
          "antigravity": "Antigravity", "agy": "Antigravity",
          "dsh": "DeepSeek Harness", "deepseek_harness": "DeepSeek Harness",
          "mimo_code": "MiMo Code", "deveco": "DevECo", "kimi_legacy": "Kimi 旧 CLI",
@@ -366,7 +366,7 @@ enum Catalog {
         case "zcode": return brand("zcode").tint
         case "workbuddy": return brand("workbuddy").tint
         case "antigravity", "agy": return brand("antigravity").tint
-        case "mcode": return brand("minimax_code").tint
+        case "mcode", "minimax_code": return brand("minimax_code").tint
         case "kimi": return brand("kimi").tint
         case "kimi_desktop": return brand("kimi_desktop").tint
         case "dsh", "deepseek_harness": return brand("deepseek_harness").tint

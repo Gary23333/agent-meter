@@ -1,33 +1,64 @@
 #!/bin/sh
 set -eu
+
 root="$(cd "$(dirname "$0")/.." && pwd)"
-version="$(cat "$root/VERSION")"
-arch="$(uname -m)"
-sh "$root/menubar/scripts/build-app.sh"
-stage="$root/.runtime/build/dmg"
-rm -rf "$stage"
-mkdir -p "$stage"
-cp -R "${AGENT_METER_APP_OUTPUT:-$root/release/Agent 用量.app}" "$stage/Agent 用量.app"
+source_app=
+output="$root/release"
+dry_run=0
+usage() {
+  echo "Usage: $0 [--app APP] [--output-dir DIRECTORY] [--dry-run]" >&2
+  exit 2
+}
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --app) [ "$#" -ge 2 ] || usage; source_app="$2"; shift 2 ;;
+    --output-dir) [ "$#" -ge 2 ] || usage; output="$2"; shift 2 ;;
+    --dry-run) dry_run=1; shift ;;
+    *) usage ;;
+  esac
+done
+[ "$dry_run" -eq 0 ] || [ -n "$source_app" ] || usage
+
+if [ -z "$source_app" ]; then
+  sh "$root/menubar/scripts/build-app.sh"
+  source_app="${AGENT_METER_APP_OUTPUT:-$root/release/Agent 用量.app}"
+fi
+[ -d "$source_app" ] || { echo "error: App not found: $source_app" >&2; exit 1; }
+version="$(plutil -extract CFBundleVersion raw "$source_app/Contents/Info.plist")"
+printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "error: invalid App version" >&2; exit 1; }
+arch="$(lipo -archs "$source_app/Contents/MacOS/AgentMeterBar")"
+case "$arch" in
+  arm64|x86_64) ;;
+  "arm64 x86_64"|"x86_64 arm64") arch=universal ;;
+  *) echo "error: unsupported App architectures: $arch" >&2; exit 1 ;;
+esac
+codesign --verify --deep --strict "$source_app"
+
+mkdir -p "$output"
+work="$(mktemp -d "$output/.dmg.XXXXXXXX")"
+trap 'rm -rf -- "$work"' EXIT
+stage="$work/image"
+mkdir "$stage"
+ditto "$source_app" "$stage/Agent 用量.app"
 ln -s /Applications "$stage/Applications"
 cp "$root/docs/INSTALL.md" "$stage/安装说明.txt"
-dmg="$root/release/AgentMeter-$version-macos-$arch.dmg"
-hdiutil create -ov -volname "Agent 用量 v${version%.*}" -srcfolder "$stage" -format UDZO "$dmg"
+name="AgentMeter-$version-macos-$arch.dmg"
+dmg="$work/$name"
+hdiutil create -volname "Agent 用量 v$version" -srcfolder "$stage" -format UDZO "$dmg"
 
-# dist 模式下若提供公证凭据，对 DMG 公证装订（可选；app 内签名由
-# menubar/scripts/build-app.sh 完成，DMG 公证覆盖整个分发包）
-if [ "${SIGN_MODE:-dev}" = "dist" ]; then
+if [ "$dry_run" -eq 0 ] && [ "${SIGN_MODE:-dev}" = "dist" ]; then
   dmg_sign_id="${SIGN_IDENTITY:-${SIGN_DIST_IDENTITY:-$(security find-identity -v -p codesigning | awk '/Developer ID Application/ { print $2; exit }')}}"
   [ -n "$dmg_sign_id" ] || { echo "error: Developer ID certificate required" >&2; exit 1; }
   codesign --force --timestamp --sign "$dmg_sign_id" "$dmg"
-  if [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_APP_SPECIFIC_PASSWORD:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ]; then
-    xcrun notarytool submit "$dmg" \
-      --apple-id "$APPLE_ID" --password "$APPLE_APP_SPECIFIC_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
-    xcrun stapler staple "$dmg"
+  . "$root/scripts/notarization.sh"
+  if notarization_configured; then
+    notarize_and_staple "$dmg" "$dmg"
   else
-    echo "提示：未提供公证凭据（APPLE_ID/APPLE_APP_SPECIFIC_PASSWORD/APPLE_TEAM_ID），跳过公证" >&2
+    echo "note: notarization skipped (set AGENT_METER_NOTARY_PROFILE or the Apple credential environment variables)" >&2
   fi
 fi
 
-cd "$root/release"
-shasum -a 256 "$(basename "$dmg")" > SHA256SUMS
-echo "$dmg"
+(cd "$work" && shasum -a 256 "$name" > SHA256SUMS)
+mv -f -- "$dmg" "$output/$name"
+mv -f -- "$work/SHA256SUMS" "$output/SHA256SUMS"
+echo "$output/$name"

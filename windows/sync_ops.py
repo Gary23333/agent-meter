@@ -271,8 +271,9 @@ def pair_join(request, emit):
             _emit(emit, {"event": "expired", "space_id": space})
             return 0
         raise
+    sas = PairingCrypto.sas(shared, lookup["slot_id"])
     _emit(emit, {"event": "joining", "space_id": space, "slot_id": lookup["slot_id"],
-                 "expires_at": lookup["expires_at"]})
+                 "expires_at": lookup["expires_at"], "sas": sas})
     deadline = float(lookup["expires_at"]) - PAIR_DEADLINE_SLACK
     while True:
         if time.time() >= deadline:
@@ -291,7 +292,6 @@ def pair_join(request, emit):
             opened_space, master = PairingCrypto.open(ciphertext, wrap)
             if opened_space != space:
                 raise SyncCryptoError("crypto_failed")
-            sas = PairingCrypto.sas(shared, lookup["slot_id"])
             _emit(emit, {"event": "joined", "space_id": opened_space,
                          "master_key": b64_standard_encode(master), "sas": sas})
             return 0

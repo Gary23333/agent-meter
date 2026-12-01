@@ -98,6 +98,20 @@ class PeriodReportTests(unittest.TestCase):
         self.assertEqual(report["current_comparable_tokens"], 7)
         self.assertEqual(report["previous_comparable_tokens"], 4)
 
+    def test_all_device_natural_comparison_adds_remote_and_keeps_local_scope(self):
+        snapshot = {"sources": [source("dsh", [row("2026-11-02", "deepseek-v3", 15, app="dsh")])]}
+        peer = [row("2026-10-26", "deepseek-v3", 80, app="deepseek_harness"),
+                row("2026-11-03", "deepseek-v3", 25, app="deepseek_harness"),
+                row("2026-11-04", "deepseek-v3", 50, app="deepseek_harness")]
+        local = compute_period_report(snapshot, self.table, NOW, "week", ZONE)
+        report = compute_period_report(snapshot, self.table, NOW, "week", ZONE, remote_usage=peer)
+        self.assertEqual(local["scope"], "local")
+        self.assertEqual(local["current"]["tokens"], 15)
+        self.assertEqual(report["scope"], "all_devices")
+        self.assertEqual(report["current"]["by_app"]["deepseek_harness"]["tokens"], 90)
+        self.assertEqual(report["current_comparable_tokens"], 40)
+        self.assertEqual(report["previous_comparable_tokens"], 80)
+
     def test_first_day_of_month_has_no_comparable_days(self):
         now = datetime(2026, 12, 1, 12, 0, tzinfo=ZONE).timestamp()
         snapshot = {"sources": [source("codex", [row("2026-12-01", "gpt-5.3-codex", 9)])]}

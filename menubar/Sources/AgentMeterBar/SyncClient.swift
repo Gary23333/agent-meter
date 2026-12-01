@@ -178,6 +178,7 @@ protocol SyncTransport {
     func put(spaceID: String, deviceID: String, token: String, ciphertext: Data) async throws
     func blob(spaceID: String, deviceID: String, token: String) async throws -> Data
     func delete(spaceID: String, deviceID: String, token: String) async throws
+    func revoke(spaceID: String, deviceID: String, token: String) async throws
 }
 
 /// HTTP transport for the sync service.
@@ -226,12 +227,18 @@ struct SyncService: SyncTransport {
         var request = URLRequest(url: url("v1/sync/\(spaceID)"))
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         let (data, _) = try await send(request)
-        guard let object = decodeObject(data) else { throw SyncError.invalidResponse }
-        return object["devices"].array.compactMap { entry in
-            guard let id = entry["device_id"].string, let size = entry["size"].double,
-                  let version = entry["version"].double else { return nil }
-            let updated = entry["updated_at"].double.map { Date(timeIntervalSince1970: $0) } ?? Date()
-            return SyncDeviceManifest(deviceID: id, size: Int(size), version: Int(version), updatedAt: updated)
+        guard let object = decodeObject(data), case .array(let entries) = object["devices"] else {
+            throw SyncError.invalidResponse
+        }
+        var seen = Set<String>()
+        return try entries.map { entry in
+            guard let id = entry["device_id"].string, SyncKeys.isIdentifier(id), seen.insert(id).inserted,
+                  let size = entry["size"].double.flatMap(Int.init(exactly:)), size >= 0,
+                  let version = entry["version"].double.flatMap(Int.init(exactly:)), version > 0,
+                  let updated = entry["updated_at"].double, updated.isFinite, updated > 0 else {
+                throw SyncError.invalidResponse
+            }
+            return SyncDeviceManifest(deviceID: id, size: size, version: version, updatedAt: Date(timeIntervalSince1970: updated))
         }
     }
 
@@ -256,6 +263,14 @@ struct SyncService: SyncTransport {
         request.httpMethod = "DELETE"
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         _ = try await send(request)
+    }
+
+    func revoke(spaceID: String, deviceID: String, token: String) async throws {
+        var request = URLRequest(url: url("v1/sync/\(spaceID)/\(deviceID)/membership"))
+        request.httpMethod = "DELETE"
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        do { _ = try await send(request) }
+        catch SyncError.notFound { throw SyncError.rejected("device_revoke_unsupported") }
     }
 
     private func decodeObject(_ data: Data) -> JSON? {
@@ -293,12 +308,18 @@ protocol SyncBackend {
                      settings: SyncSettings) async throws -> Data
     /// Hands a payload decrypted from the service to the backend.
     func importSync(localDevice: String, payload: Data) async throws
+    func reconcileSync(localDevice: String, manifest: [SyncDeviceManifest], imported: Set<String>) async throws
 }
 
 /// What another device carries for the shared settings, and when it uploaded.
 struct SyncedSettings: Equatable {
     var settings: SyncSettings
     var generatedAt: Double
+}
+
+enum SyncDeviceRemoval: Equatable {
+    case revoked
+    case deletedBlob
 }
 
 /// What one sync round did.
@@ -345,11 +366,16 @@ struct SyncRunner {
         try await transport.delete(spaceID: keys.spaceID, deviceID: deviceID, token: keys.authToken)
     }
 
-    /// Removes another device's blob (the user took it out of the space).
-    /// This device's own blob is never the target here.
-    func remove(device: String) async throws {
+    /// Revokes another device. Older servers can still delete its uploaded blob.
+    func remove(device: String) async throws -> SyncDeviceRemoval {
         guard device != deviceID else { throw SyncError.notConfigured }
-        try await transport.delete(spaceID: keys.spaceID, deviceID: device, token: keys.authToken)
+        do {
+            try await transport.revoke(spaceID: keys.spaceID, deviceID: device, token: keys.authToken)
+            return .revoked
+        } catch SyncError.rejected("device_revoke_unsupported") {
+            try await transport.delete(spaceID: keys.spaceID, deviceID: device, token: keys.authToken)
+            return .deletedBlob
+        }
     }
 
     /// Opens the other devices' blobs. A blob that will not open is reported
@@ -418,6 +444,8 @@ struct SyncCoordinator {
                 report.failedDevices.append(device)
             }
         }
+        try await backend.reconcileSync(localDevice: runner.deviceID, manifest: manifest,
+                                        imported: Set(report.importedDevices))
         // Oldest upload first, so the store reads the newest change last.
         report.remoteSettings.sort { $0.generatedAt < $1.generatedAt }
         return report

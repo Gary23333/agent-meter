@@ -6,24 +6,36 @@
 
 发行构建继续使用 Developer ID 和 Apple 公证，应用和数据目录沿用原有标识。`VERSION` 同时写入显示版本和 `CFBundleVersion`，每次发布使用递增的版本号。应用固定使用 Sparkle 2.10.1 和 AgentMeter 专用 Ed25519 公钥。对应的私钥保存在发布 Mac 的钥匙串，Sparkle 账户名为 `local.agent-meter.menubar.release`。[Sparkle 发行包](https://github.com/sparkle-project/Sparkle/releases/tag/2.10.1)
 
-```sh
-SIGN_MODE=dist AGENT_METER_APP_OUTPUT="$PWD/release/新版本/Agent 用量.app" sh scripts/build-dmg.sh
+在发布 Mac 上指定现有 `notarytool` 钥匙串配置。App 和 DMG 构建脚本也兼容原有 Apple 凭据环境变量。
 
-SPARKLE_BIN_DIR=/path/to/sparkle/bin python3 scripts/update_release.py stage \
-  'release/新版本/Agent 用量.app' 'release/新版本/update' \
-  'release/上一版/Agent 用量.app'
+```sh
+version="$(cat VERSION)"
+app="$PWD/release/$version/Agent 用量.app"
+candidate="$PWD/release/$version/candidate"
+export AGENT_METER_NOTARY_PROFILE=AgentMeter
+export SPARKLE_BIN_DIR=/path/to/sparkle/bin
+
+SIGN_MODE=dist AGENT_METER_APP_OUTPUT="$app" sh menubar/scripts/build-app.sh
+python3 scripts/update_release.py prepare "$app" "$candidate" \
+  'release/第一份历史 ZIP' 'release/第二份历史 App'
 ```
 
-首次发布时省略最后的上一版参数。以后传入上一版交付时保存的原始签名 App，或从上一版正式 ZIP 解出的 App。生成脚本先打包完整 ZIP，再对该 ZIP 中的目标 App 生成差分，实际应用补丁并核对文件、权限、符号链接和代码签名。清单、ZIP 和 `.delta` 均由独立密钥签名。请保留每次发布的原始 ZIP，供下次生成差分。
+`prepare` 使用已经构建并验收的同一份 App，生成 GitHub DMG、更新清单、完整 ZIP、适用的差分和两份校验清单。它校验 App 签名与公证票据，并只读挂载 DMG，核对其中的 App 与更新 ZIP 逐文件一致。候选目录通过校验后才出现，之后可以用 `verify-prepared "$candidate"` 重查，发布重试时继续使用原候选目录。
 
-开发构建只有显式传入 `AGENT_METER_UPDATE_PUBLIC_KEY_FILE` 才启用检查。独立验证可同时指定 `AGENT_METER_UPDATE_FEED_URL=http://127.0.0.1:端口/agentmeter/appcast.xml`，并用不同的版本号制作两份测试 App；正式构建使用 HTTPS。
+首次发布时省略历史包参数。后续传入一个或多个旧版的原始签名 App 或正式 ZIP。脚本实际应用每份差分，并核对应用后的文件、权限、符号链接和代码签名。与完整 ZIP 一样大或更大的差分会单独略过，其他基线仍可生成差分。使用原始发布 ZIP 作为基线可以让差分对应到用户已安装的版本。
 
-## 发布到更新源站
+本地演练可传入 `prepare --dry-run`，使用带 Sparkle 配置的独立测试 App 和旧版基线。演练会实际生成和重放差分并挂载 DMG，输出使用本机地址的未签名清单。重复验证时传入 `verify-prepared --dry-run`。需要在客户端尝试安装时，开发构建可显式配置 `AGENT_METER_UPDATE_PUBLIC_KEY_FILE` 和独立的 `AGENT_METER_UPDATE_FEED_URL=http://127.0.0.1:端口/agentmeter/appcast.xml`，再用该测试公钥对应的私钥签名更新包。
+
+## 发布并回下载验证
 
 公网清单路径是 `https://update.joycine.xyz/agentmeter/appcast.xml`。它沿用 JoyCineBox 的 Cloudflare Tunnel 和 5.27 源站，AgentMeter 包放在 `/home/Guan/joycinebox-updates/public/agentmeter`。首次配置时，将 [Caddy 路由](../scripts/update-server/Caddyfile) 合入源站配置，并使该清单绕过 CDN 缓存。清单返回 `Cache-Control: no-store`，带版本号的包可缓存。
 
+在同版本的 GitHub Release 上传候选目录根部的 DMG 和 `SHA256SUMS`。公开发布后可独立核对这两个文件，再同步 Sparkle 更新源。
+
 ```sh
-SPARKLE_BIN_DIR=/path/to/sparkle/bin sh scripts/deploy-update.sh 'release/新版本/update'
+python3 scripts/update_release.py verify-published "$candidate" --github Gary23333/agent-meter
+sh scripts/deploy-update.sh "$candidate/update"
+python3 scripts/update_release.py verify-published "$candidate" --appcast
 ```
 
-脚本验证签名、校验和与 App 公证，先上传版本包，再原子切换清单。发布完成后，在上一版独立测试副本中检查更新，确认下载 `.delta`、重新启动并显示新版本；用更早的版本或独立清单验证完整 ZIP 路径。
+更新源先校验签名、校验和及 App 公证，再上传版本包并原子切换清单。`verify-published` 将各地址的公开下载文件与本地候选逐字节核对，可分别重试 GitHub 和 appcast。发布后，在旧版独立副本中检查更新，确认 `.delta` 下载、安装和重启，再用未提供差分的旧版验证完整 ZIP 路径。

@@ -1,704 +1,559 @@
 import AppKit
 import SwiftUI
 
-/// The multi-device window, opened from the panel's settings menu.
 @MainActor
 enum SyncWindow {
     private static var window: NSWindow?
+    private static let delegate = ReleaseOnClose()
+
+    private final class ReleaseOnClose: NSObject, NSWindowDelegate {
+        func windowWillClose(_ notification: Notification) {
+            SyncWindow.window?.contentViewController = nil
+            SyncWindow.window = nil
+        }
+    }
 
     static func show() {
         if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 700),
-                             styleMask: [.titled, .closable], backing: .buffered, defer: false)
-            w.title = "多机同步"
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 586, height: 660),
+                             styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
+            w.title = "多设备同步"
+            w.contentMinSize = NSSize(width: 468, height: 410)
             w.isReleasedWhenClosed = false
-            w.contentViewController = NSHostingController(
-                rootView: SyncPairingView().environment(UsageStore.shared))
+            w.delegate = delegate
+            w.contentViewController = NSHostingController(rootView: SyncPairingView().environment(UsageStore.shared))
             w.center()
             window = w
         }
         StatusBarController.shared.closePanel()
+        guard let window else { return }
         NSApp.activate(ignoringOtherApps: true)
-        window?.makeKeyAndOrderFront(nil)
-        window?.orderFrontRegardless()
+        window.makeKeyAndOrderFront(nil)
+        DispatchQueue.main.async { [weak window] in window?.makeKey() }
     }
 }
 
 private enum PairMode: String, CaseIterable, Identifiable {
     case host, join
     var id: String { rawValue }
-    var label: String {
-        switch self {
-        case .host: return "这台创建配对码"
-        case .join: return "输入配对码加入"
-        }
-    }
+    var label: String { self == .host ? "创建配对码" : "输入配对码" }
 }
 
-/// One line of the space's device list.
 private struct SyncDeviceRow: Identifiable {
     let id: String
     let name: String
     let isLocal: Bool
-    let appVersion: String
+    let version: String
     let detail: String
-    let updated: Date?
+    let observedAt: Date?
 }
 
 struct SyncPairingView: View {
     @Environment(UsageStore.self) private var store
+    private let configurationLoader: () -> SyncConfiguration?
 
-    @State private var baseURL = SyncConfigurationStore.baseURL
-    @State private var config: SyncConfiguration? = SyncConfigurationStore.load()
-    @State private var mode: PairMode = .host
+    init(configurationLoader: @escaping () -> SyncConfiguration? = SyncConfigurationStore.load) {
+        self.configurationLoader = configurationLoader
+    }
+    @State private var config: SyncConfiguration?
     @State private var showingPairing = false
-    @State private var code: String?
-    @State private var sas = ""
-    @State private var codeInput = ""
-    @State private var expiresAt: Date?
-    @State private var invitation: PairingInvitation?
-    @State private var joiner: PairingJoiner?
-    @State private var pollTask: Task<Void, Never>?
-    @State private var busy = false
-    @State private var message: String?
-    /// The name being typed for this Mac; saved on submit.
+    @State private var mode: PairMode = .host
     @State private var deviceName = ""
-    @State private var nameSaved = false
-    /// The other device the user asked to remove, pending confirmation.
+    @State private var codeInput = ""
+    @State private var invitation: PairingInvitation?
+    @State private var initiator: PairingInitiator?
+    @State private var joiner: PairingJoiner?
+    @State private var pendingJoin: SyncConfiguration?
+    @State private var verificationCode: String?
+    @State private var task: Task<Void, Never>?
+    @State private var operationID: UUID?
+    @State private var working = false
+    @State private var copied = false
+    @State private var errorMessage: String?
     @State private var removing: SyncDeviceRow?
+    @State private var confirmingLeave = false
+
+    private var inPairing: Bool { config == nil || showingPairing }
+    private var controlsBusy: Bool { working || store.syncRunning || store.syncManaging }
+    private var expiry: Date? { invitation?.slot.expiresAt ?? joiner?.lookup.expiresAt }
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("多机同步")
-                        .font(.system(size: 19, weight: .semibold, design: .rounded))
-                    Text("多台 Mac 用同一个同步空间合并用量、额度、账户信息与签到记录。服务器只存密文，主密钥不出本机；配对码 5 分钟有效。")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                if let config, !showingPairing {
-                    pairedView(config)
+            VStack(alignment: .leading, spacing: 15) {
+                header
+                if inPairing {
+                    pairingCard
                 } else {
-                    pairingView
+                    overview
+                    deviceList
+                    preferences
                 }
-
-                if let message {
-                    Text(message)
-                        .font(.system(size: 11)).foregroundStyle(.red)
+                if let errorMessage {
+                    Label(errorMessage, systemImage: "exclamationmark.circle")
+                        .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                }
+                if let message = store.syncMessage, config == nil {
+                    Text(message).font(.callout).themeForeground(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("syncResult")
                 }
+                Text("设备间同步汇总用量、额度和选中的偏好设置。会话正文与登录凭据留在各自设备。")
+                    .font(.caption).themeForeground(.tertiary).fixedSize(horizontal: false, vertical: true)
             }
-            .padding(20)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+            .frame(maxWidth: 660, alignment: .leading)
+            .padding(24)
+            .frame(maxWidth: .infinity)
         }
-        .frame(width: 520, height: 700)
+        .frame(minWidth: 468, idealWidth: 586, minHeight: 410, idealHeight: 660)
+        .themedRoot(store.theme)
         .onAppear {
-            config = SyncConfigurationStore.load()
-            baseURL = SyncConfigurationStore.baseURL
+            config = configurationLoader()
             deviceName = store.syncDeviceName
         }
-        .onDisappear { pollTask?.cancel() }
-        .alert("移除「\(removing?.name ?? "")”？", isPresented: Binding(get: { removing != nil },
-                                                                      set: { if !$0 { removing = nil } })) {
-            Button("移除", role: .destructive) {
-                if let device = removing?.id { Task { await store.forgetSyncDevice(device) } }
-                removing = nil
+        .onDisappear { stopPairing() }
+        .onChange(of: store.syncPairingInvalidated) {
+            stopPairing()
+            config = configurationLoader()
+            showingPairing = false
+        }
+        .confirmationDialog("移除同步设备", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+                            titleVisibility: .visible, presenting: removing) { device in
+            Button("移除「\(device.name)」", role: .destructive) {
+                Task { await store.forgetSyncDevice(device.id) }
             }
-            Button("取消", role: .cancel) { removing = nil }
+        } message: { device in
+            Text("「\(device.name)」的同步记录将从空间里清除。新版同步服务还会要求设备重新配对后才能上传。")
+        }
+        .alert("退出同步空间？", isPresented: $confirmingLeave) {
+            Button("退出同步", role: .destructive) { leaveSpace() }
+            Button("取消", role: .cancel) {}
         } message: {
-            Text("它上传到服务端的数据会被删除，本机也会忘掉它的记录。那台设备自己的数据不受影响，重新配对后会再次上传。")
+            Text("本机会停止同步并清除其他设备的同步缓存。")
         }
     }
 
-    // MARK: Paired state
-
-    private func pairedView(_ config: SyncConfiguration) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Image(systemName: "checkmark.seal.fill").foregroundStyle(.green)
-                Text("已加入同步空间").font(.system(size: 13, weight: .semibold))
-            }
-
-            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 7) {
-                GridRow {
-                    Text("服务").foregroundStyle(.secondary)
-                    Text(config.baseURL).textSelection(.enabled)
-                }
-                GridRow {
-                    Text("空间").foregroundStyle(.secondary)
-                    Text(config.shortenedSpace + "…").monospaced()
-                }
-                GridRow {
-                    Text("本机设备").foregroundStyle(.secondary)
-                    Text(config.shortenedDevice + "…").monospaced()
-                }
-                GridRow {
-                    Text("本机名称").foregroundStyle(.secondary)
-                    HStack(spacing: 6) {
-                        TextField("这台 Mac 的名称", text: $deviceName)
-                            .textFieldStyle(.roundedBorder)
-                            .onSubmit(saveDeviceName)
-                        Button("保存", action: saveDeviceName)
-                            .disabled(deviceName == store.syncDeviceName)
-                        if nameSaved {
-                            Image(systemName: "checkmark").foregroundStyle(.green).font(.system(size: 10, weight: .semibold))
-                        }
-                    }
+    private var header: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "arrow.triangle.2.circlepath")
+                .font(.system(size: 20, weight: .semibold))
+                .frame(width: 43, height: 43)
+                .foregroundStyle(store.theme.accent[0])
+                .background(store.theme.accent[0].opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text("多设备同步").font(.system(size: 23, weight: .semibold)).themeForeground()
+                    .accessibilityAddTraits(.isHeader)
+                if inPairing {
+                    Text("通过配对码连接你的设备").font(.callout).themeForeground(.secondary)
                 }
             }
-            .font(.system(size: 12))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
 
-            HStack(spacing: 8) {
-                Text("自动同步")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.secondary)
-                Picker("", selection: Binding(get: { store.syncInterval },
-                                              set: { store.syncInterval = $0 })) {
-                    ForEach(SyncInterval.allCases) { Text($0.label).tag($0) }
+    private var overview: some View {
+        Card {
+            HStack(alignment: .top, spacing: 12) {
+                VStack(alignment: .leading, spacing: 5) {
+                    let status = store.syncRunning ? "正在同步" : store.syncManaging ? "正在更新设备" : "已配对"
+                    Label(status, systemImage: store.syncRunning ? "arrow.clockwise" : "checkmark.circle.fill")
+                        .font(.headline).themeForeground()
+                    let last = store.lastSyncAt ?? localObservedDate
+                    Text(last.map { "最近同步 " + Fmt.moment($0) } ?? "本机尚未完成首次同步")
+                        .font(.callout).themeForeground(.secondary)
                 }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .frame(width: 150, alignment: .leading)
-                Spacer(minLength: 8)
-                if let last = store.lastSyncAt {
-                    Text("上次 \(Fmt.moment(last))")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.tertiary)
-                }
-            }
-
-            HStack(spacing: 8) {
-                Button(store.syncRunning ? "同步中…" : "立即同步") { syncNow() }
-                    .disabled(busy || store.syncRunning)
-                Button("添加另一台设备") {
-                    resetPairingState()
-                    mode = .host
-                    showingPairing = true
-                    beginHosting()
-                }
-                .disabled(busy || store.syncRunning)
                 Spacer()
-                Button("解除配对", role: .destructive) { clearPairing() }
-                    .disabled(busy || store.syncRunning)
+                if store.syncRunning { ProgressView().controlSize(.small).accessibilityLabel("正在同步") }
+                Button("立即同步", systemImage: "arrow.clockwise") { Task { await store.syncNow() } }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(controlsBusy)
             }
-
-            if let syncMessage = store.syncMessage {
-                Text(syncMessage)
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            if let message = store.syncMessage {
+                Text(message).font(.callout).themeForeground(.secondary)
+                    .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("syncResult")
             }
-
-            Toggle("跟随其他设备的偏好设置", isOn: Binding(get: { store.syncPreferencesEnabled },
-                                                          set: { store.syncPreferencesEnabled = $0 }))
-                .font(.system(size: 12))
-                .help("界面风格、额度不足阈值、提醒开关、卡片顺序、菜单栏显示与预算；哪台设备最后修改，就以哪台为准")
-
-            deviceList
-
-            Text("同步：按天 × 应用 × 模型的用量、各额度窗口的当日值与近 35 天峰值、账户余额 / 重置卡 / 续费、签到与领取记录、生图张数、卡册张数。不同步：登录凭据、会话与项目路径、来源开关、价格表、桌宠。")
-                .font(.system(size: 10)).foregroundStyle(.tertiary)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
-    private func saveDeviceName() {
-        guard deviceName != store.syncDeviceName else { return }
-        store.syncDeviceName = deviceName
-        deviceName = store.syncDeviceName
-        nameSaved = true
-        // The new name reaches the other devices with the next round.
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(2))
-            nameSaved = false
-        }
+    private func syncDate(_ value: JSON) -> Date? {
+        value.date ?? value.double.map(Date.init(timeIntervalSince1970:))
     }
 
-    // MARK: Devices
+    private func reportedUpload(_ device: JSON) -> Date? {
+        syncDate(device["uploaded_at"]) ?? syncDate(device["generated_at"])
+    }
 
-    /// This device first, then every other device the last round heard from.
+    private var localObservedDate: Date? {
+        store.syncHistory?["devices"].array.first { $0["device"].string == config?.deviceID }.flatMap(reportedUpload)
+    }
+
     private var devices: [SyncDeviceRow] {
-        var rows = [SyncDeviceRow(id: config?.deviceID ?? "", name: store.syncDeviceName, isLocal: true,
-                                  appVersion: UsageStore.appVersion, detail: "本机",
-                                  updated: store.lastSyncAt)]
-        let local = config?.deviceID ?? ""
-        for device in store.syncHistory?["devices"].array ?? [] {
-            guard let id = device["device"].string, id != local else { continue }
-            let name = device["name"].string ?? ""
-            var parts: [String] = []
-            if let days = device["days"].double, days > 0 { parts.append("\(Int(days)) 天用量") }
-            if let quota = device["quota"].double, quota > 0 { parts.append("\(Int(quota)) 个额度窗口") }
-            if let accounts = device["accounts"].double, accounts > 0 { parts.append("\(Int(accounts)) 个账户") }
-            rows.append(SyncDeviceRow(id: id,
-                                      name: SyncConfigurationStore.label(name: name, device: id),
-                                      isLocal: false,
-                                      appVersion: device["app_version"].string ?? "",
-                                      detail: parts.isEmpty ? "尚未上传用量" : parts.joined(separator: " · "),
-                                      updated: device["updated_at"].date))
+        guard let config else { return [] }
+        let local = SyncDeviceRow(id: config.deviceID, name: store.syncDeviceName, isLocal: true,
+                                  version: UsageStore.appVersion, detail: "本机", observedAt: store.lastSyncAt ?? localObservedDate)
+        let remote = (store.syncHistory?["devices"].array ?? []).compactMap { device -> SyncDeviceRow? in
+            guard let id = device["device"].string, id != config.deviceID else { return nil }
+            let name = SyncConfigurationStore.label(name: device["name"].string ?? "", device: id)
+            let labels = [("days", "天用量"), ("quota", "个额度窗口"), ("accounts", "个账户")]
+            let counts = labels.compactMap { key, label -> String? in
+                guard let value = device[key].double, value > 0 else { return nil }
+                return Fmt.grouped(value) + " " + label
+            }
+            return SyncDeviceRow(id: id, name: name, isLocal: false, version: device["app_version"].string ?? "",
+                                 detail: counts.isEmpty ? "暂时没有可合并的明细" : counts.joined(separator: " · "),
+                                 observedAt: reportedUpload(device))
         }
-        return rows
+        return [local] + remote.sorted {
+            ($0.observedAt ?? .distantPast) > ($1.observedAt ?? .distantPast)
+        }
     }
 
     private var deviceList: some View {
         let rows = devices
-        return VStack(alignment: .leading, spacing: 6) {
-            Text("空间内的设备")
-                .font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
-                .padding(.horizontal, 2)
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                    if index > 0 { Divider().opacity(0.45) }
-                    deviceRow(row)
+        return Card {
+            HStack {
+                Text("设备").font(.headline).themeForeground().accessibilityAddTraits(.isHeader)
+                Text("\(rows.count) 台").font(.caption).themeForeground(.secondary)
+                Spacer()
+                Button("添加设备", systemImage: "plus") {
+                    stopPairing()
+                    mode = .host
+                    showingPairing = true
+                    beginHosting()
                 }
+                .disabled(controlsBusy)
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 4)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
+            ForEach(rows) { row in
+                if !row.isLocal { Divider() }
+                deviceRow(row)
+            }
+            if rows.count == 1 {
+                Text("另一台设备完成首次同步后，会在这里出现。").font(.caption).themeForeground(.secondary)
+            }
         }
     }
 
     private func deviceRow(_ row: SyncDeviceRow) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: "display")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 18)
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 6) {
-                    Text(row.name).font(.system(size: 12, weight: .medium))
-                    if row.isLocal {
-                        Text("本机")
-                            .font(.system(size: 9, weight: .semibold))
-                            .padding(.horizontal, 5).padding(.vertical, 1)
-                            .background(Capsule().fill(Color.primary.opacity(0.08)))
-                    }
-                    if !row.appVersion.isEmpty {
-                        Text("v\(row.appVersion)").font(.system(size: 10)).foregroundStyle(.tertiary)
-                    }
-                }
-                Text(row.detail).font(.system(size: 11)).foregroundStyle(.secondary)
-            }
-            Spacer()
-            Text(row.updated.map { "更新 " + Fmt.moment($0) } ?? (row.isLocal ? "尚未同步" : "尚未上传"))
-                .font(.system(size: 10, design: .monospaced))
-                .foregroundStyle(.tertiary)
-            if !row.isLocal {
-                Button("移除", role: .destructive) { removing = row }
-                    .controlSize(.small)
-                    .disabled(busy || store.syncRunning)
-                    .help("从空间里移除这台设备，并删除它上传的数据")
-            }
-        }
-        .padding(.vertical, 7)
-    }
-
-    // MARK: Pairing setup
-
-    private var pairingView: some View {
-        VStack(alignment: .leading, spacing: 12) {
+            Image(systemName: row.isLocal ? "laptopcomputer" : "display")
+                .frame(width: 24).themeForeground(.secondary).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text("同步服务地址").font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
-                Text(SyncConfigurationStore.baseURL)
-                    .font(.system(size: 12, design: .monospaced))
-                    .textSelection(.enabled)
-                Text("已内置同步服务地址，无需填写。")
-                    .font(.system(size: 10)).foregroundStyle(.tertiary)
+                Text(row.name).font(.system(size: 13, weight: .semibold)).themeForeground()
+                    .lineLimit(1).truncationMode(.middle).help(row.name)
+                Text(row.version.isEmpty ? row.detail : "\(row.detail) · v\(row.version)")
+                    .font(.caption).themeForeground(.secondary).lineLimit(2)
             }
-
-            if config == nil {
-                Picker("", selection: $mode) {
-                    ForEach(PairMode.allCases) { Text($0.label).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .disabled(busy)
-            }
-
-            if mode == .host {
-                hostSection
+            Spacer(minLength: 6)
+            if let observedAt = row.observedAt {
+                Text(Fmt.moment(observedAt)).font(.caption).themeForeground(.secondary)
+                    .help(row.isLocal ? "本机最近同步时间" : "远端上传或采样时间")
             } else {
-                joinSection
+                Text("暂无同步时间").font(.caption).themeForeground(.tertiary)
             }
-        }
-    }
-
-    private var hostSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if let code {
-                hostCodeView(code)
-            } else if busy {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("正在创建配对码…").font(.system(size: 11)).foregroundStyle(.secondary)
-                }
-            } else {
-                Button(config == nil ? "创建同步空间并生成配对码" : "生成新的配对码") {
-                    beginHosting()
-                }
-                .buttonStyle(.borderedProminent)
-            }
-        }
-    }
-
-    private func hostCodeView(_ code: String) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("把这 6 位配对码输入另一台 Mac")
-                .font(.system(size: 11)).foregroundStyle(.secondary)
-            HStack(spacing: 10) {
-                Text(PairingCode.grouped(code))
-                    .font(.system(size: 30, weight: .bold, design: .monospaced))
-                    .textSelection(.enabled)
-                Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(code, forType: .string)
+            if !row.isLocal {
+                Menu {
+                    Button("移除设备…", role: .destructive) { removing = row }
                 } label: {
-                    Image(systemName: "doc.on.doc")
+                    Image(systemName: "ellipsis").accessibilityLabel("管理「\(row.name)」")
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .disabled(controlsBusy)
+            }
+        }
+        .padding(.vertical, 3)
+    }
+
+    private var preferences: some View {
+        Card {
+            Text("同步设置").font(.headline).themeForeground().accessibilityAddTraits(.isHeader)
+            Picker("自动同步", selection: Binding(get: { store.syncInterval }, set: { store.syncInterval = $0 })) {
+                ForEach(SyncInterval.allCases) { Text($0.label).tag($0) }
+            }
+            Toggle("同步界面偏好与预算", isOn: Binding(get: { store.syncPreferencesEnabled },
+                                                    set: { store.syncPreferencesEnabled = $0 }))
+            HStack(spacing: 8) {
+                TextField("本机设备名称", text: $deviceName).onSubmit(saveDeviceName)
+                Button("保存名称", action: saveDeviceName).disabled(deviceName == store.syncDeviceName || controlsBusy)
+            }
+            DisclosureGroup("连接详情") {
+                if let config {
+                    Text(config.baseURL).textSelection(.enabled)
+                    Text("空间 " + config.shortenedSpace + " · 设备 " + config.shortenedDevice)
+                        .monospaced().textSelection(.enabled)
+                }
+            }
+            .font(.caption).themeForeground(.secondary)
+            Divider()
+            Button("退出同步空间…", role: .destructive) { confirmingLeave = true }
+                .disabled(controlsBusy)
+        }
+    }
+
+    private var pairingCard: some View {
+        Card {
+            if showingPairing {
+                Button("返回设备列表", systemImage: "chevron.left") {
+                    stopPairing()
+                    showingPairing = false
                 }
                 .buttonStyle(.borderless)
-                .help("复制配对码")
-            }
-            if let expiresAt {
-                TimelineView(.periodic(from: Date(), by: 1.0)) { context -> Text in
-                    let left = max(0, Int(expiresAt.timeIntervalSince(context.date)))
-                    return Text(left > 0 ? "剩余 \(left / 60):\(String(format: "%02d", left % 60))" : "已过期，请重新生成")
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(left > 0 ? Color.secondary : Color.red)
+            } else if config == nil {
+                Picker("配对方式", selection: Binding(get: { mode }, set: {
+                    guard mode != $0 else { return }
+                    stopPairing()
+                    mode = $0
+                })) {
+                    ForEach(PairMode.allCases) { Text($0.label).tag($0) }
                 }
+                .pickerStyle(.segmented).labelsHidden()
             }
-            if sas.isEmpty {
-                HStack(spacing: 7) {
-                    ProgressView().controlSize(.small)
-                    Text("等待另一台输入配对码…").font(.system(size: 11)).foregroundStyle(.secondary)
-                }
-            } else {
-                ThemeDivider()
-                Text("安全码 \(sas)")
-                    .font(.system(size: 22, weight: .semibold, design: .monospaced))
-                    .textSelection(.enabled)
-                Text("另一台 Mac 应显示相同的六位数字。核对一致后完成配对；不一致请取消并重新生成。")
-                    .font(.system(size: 11)).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                HStack {
-                    Button("完成配对") { finishHosting() }
-                        .buttonStyle(.borderedProminent)
-                    Button("取消") { cancelPairing() }
-                }
-            }
-        }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
-    }
-
-    private var joinSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("输入另一台 Mac 上显示的 6 位配对码")
-                .font(.system(size: 11)).foregroundStyle(.secondary)
-            HStack(spacing: 8) {
-                TextField("123 456", text: $codeInput)
-                    .textFieldStyle(.roundedBorder)
-                    .font(.system(size: 22, design: .monospaced))
-                    .onSubmit { beginJoining() }
-                Button(busy ? "加入中…" : "加入") { beginJoining() }
-                    .disabled(busy || PairingCode.normalize(codeInput) == nil)
-            }
-            if let sas = joinedSAS {
-                joinedSuccessView(sas)
-            } else if joiner != nil {
-                HStack(spacing: 7) {
-                    ProgressView().controlSize(.small)
-                    Text("已收到配对码，等待另一台确认…").font(.system(size: 11)).foregroundStyle(.secondary)
-                }
+            if mode == .host { hostContent } else { joinContent }
+            if working {
+                ProgressView().controlSize(.small).accessibilityLabel("正在处理配对")
             }
         }
     }
 
-    private var joinedSAS: String? {
-        config != nil && !sas.isEmpty && mode == .join ? sas : nil
-    }
-
-    private func joinedSuccessView(_ sas: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("配对成功").font(.system(size: 13, weight: .semibold))
-            Text("安全码 \(sas)")
-                .font(.system(size: 22, weight: .semibold, design: .monospaced))
-                .textSelection(.enabled)
-            Text("确认另一台 Mac 显示相同的六位数字，然后就可以开始同步。")
-                .font(.system(size: 11)).foregroundStyle(.secondary)
+    @ViewBuilder private var hostContent: some View {
+        if let invitation {
+            Text("在另一台设备输入这组配对码。").font(.callout).themeForeground(.secondary)
+            HStack(spacing: 12) {
+                Text(PairingCode.grouped(invitation.slot.code)).font(.system(size: 32, weight: .semibold, design: .monospaced))
+                    .themeForeground().textSelection(.enabled)
+                Button(copied ? "已复制" : "复制", systemImage: copied ? "checkmark" : "doc.on.doc") {
+                    NSPasteboard.general.clearContents()
+                    copied = NSPasteboard.general.setString(invitation.slot.code, forType: .string)
+                }
+            }
+            countdown
+            if let verificationCode {
+                securityCode(verificationCode)
+                Button("安全码一致，完成配对", action: finishHosting)
+                    .buttonStyle(.borderedProminent).disabled(working)
+            } else if errorMessage == nil {
+                Text("等待另一台设备输入配对码…").font(.callout).themeForeground(.secondary)
+            }
             HStack {
-                Button("完成") {
-                    showingPairing = false
-                    self.sas = ""
-                    codeInput = ""
-                }
-                .buttonStyle(.borderedProminent)
-                Button("取消") { cancelPairing() }
+                Button("重新生成", action: beginHosting).disabled(working)
+                Button("取消", action: cancelPairing).disabled(working)
             }
+        } else {
+            Text("创建配对码，在另一台设备输入后核对安全码。").font(.callout).themeForeground(.secondary)
+            Button("生成配对码", action: beginHosting).buttonStyle(.borderedProminent).disabled(working)
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .controlBackgroundColor)))
     }
 
-    // MARK: Actions
+    @ViewBuilder private var joinContent: some View {
+        if joiner == nil {
+            Text("输入另一台设备显示的 6 位配对码。").font(.callout).themeForeground(.secondary)
+            HStack {
+                TextField("000 000", text: $codeInput)
+                    .font(.system(size: 20, design: .monospaced))
+                    .onSubmit(beginJoining)
+                Button("继续", action: beginJoining).buttonStyle(.borderedProminent)
+                    .disabled(working || PairingCode.normalize(codeInput) == nil)
+            }
+        } else {
+            if let verificationCode { securityCode(verificationCode) }
+            if pendingJoin == nil {
+                countdown
+                if errorMessage == nil { Text("等待发起设备确认安全码…").font(.callout).themeForeground(.secondary) }
+            } else {
+                Button("安全码一致，加入空间", action: finishJoining).buttonStyle(.borderedProminent)
+            }
+            Button(errorMessage == nil ? "取消" : "重新输入", action: cancelPairing)
+        }
+    }
+
+    private func securityCode(_ code: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("安全码 " + PairingCode.grouped(code))
+                .font(.system(size: 21, weight: .semibold, design: .monospaced))
+                .themeForeground().textSelection(.enabled)
+            Text("请核对两台设备显示的安全码。").font(.callout).themeForeground(.secondary)
+        }
+    }
+
+    @ViewBuilder private var countdown: some View {
+        if let expiry {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let seconds = max(0, Int(ceil(expiry.timeIntervalSince(context.date))))
+                Text(seconds > 0 ? "剩余 \(seconds / 60):\(String(format: "%02d", seconds % 60))" : "配对码已过期")
+                    .font(.caption.monospacedDigit()).themeForeground(.secondary)
+            }
+        }
+    }
+
+    private func saveDeviceName() {
+        guard !controlsBusy else { return }
+        store.setSyncDeviceName(deviceName)
+        deviceName = store.syncDeviceName
+    }
+
+    // Pairing operations are tied to this window and to the current invitation.
+    private func runPairing(_ action: @escaping @MainActor () async throws -> Void) {
+        let id = UUID()
+        operationID = id
+        task?.cancel()
+        errorMessage = nil
+        working = true
+        task = Task { @MainActor in
+            do { try await action() }
+            catch {
+                if !Task.isCancelled, operationID == id { errorMessage = Self.describe(error) }
+            }
+            if operationID == id { working = false; task = nil }
+        }
+    }
 
     private func beginHosting() {
-        guard !busy else { return }
-        message = nil
-        pollTask?.cancel()
-        code = nil
-        sas = ""
-        busy = true
-
-        Task { @MainActor in
-            do {
-                let url = try serviceURL()
-                let configuration = try await ensureHostConfiguration(baseURL: url)
-                config = configuration
-                let keys = try SyncKeys(masterKey: configuration.masterKey,
-                                        spaceID: configuration.spaceID)
-                let transport = try PairingService(baseURL: url)
-                let initiator = PairingInitiator(transport: transport,
-                                                 spaceID: configuration.spaceID,
-                                                 token: keys.authToken,
-                                                 masterKey: configuration.masterKey)
-                let invitation = try await initiator.start()
-                self.invitation = invitation
-                code = invitation.slot.code
-                expiresAt = invitation.slot.expiresAt
-                busy = false
-                pollForPeer(initiator: initiator, invitation: invitation,
-                            spaceToken: keys.authToken)
-            } catch {
-                busy = false
-                message = describe(error)
-            }
-        }
-    }
-
-    private func pollForPeer(initiator: PairingInitiator, invitation: PairingInvitation,
-                             spaceToken: String) {
-        pollTask?.cancel()
-        pollTask = Task { @MainActor in
-            while !Task.isCancelled {
-                if let expiresAt, Date() > expiresAt {
-                    message = "配对码已过期，请重新生成"
+        guard !working else { return }
+        stopPairing()
+        runPairing {
+            let url = try serviceURL()
+            let configuration = try await ensureHostConfiguration(baseURL: url)
+            try Task.checkCancellation()
+            config = configuration
+            showingPairing = true
+            let keys = try SyncKeys(masterKey: configuration.masterKey, spaceID: configuration.spaceID)
+            let host = PairingInitiator(transport: try PairingService(baseURL: url), spaceID: configuration.spaceID,
+                                        token: keys.authToken, masterKey: configuration.masterKey)
+            let candidate = try await host.start()
+            try Task.checkCancellation()
+            initiator = host
+            invitation = candidate
+            working = false
+            while Date() < candidate.slot.expiresAt {
+                let state = try await host.poll(candidate)
+                try Task.checkCancellation()
+                switch state {
+                case .waiting: try await Task.sleep(for: .seconds(2))
+                case .needsApproval(let code), .sealed(let code):
+                    verificationCode = code
                     return
                 }
-                do {
-                    let finish = try await initiator.poll(invitation)
-                    if case .sealed(let code) = finish {
-                        sas = PairingCode.grouped(code)
-                        return
-                    }
-                } catch {
-                    message = describe(error)
-                    return
-                }
-                try? await Task.sleep(for: .seconds(2))
             }
+            throw PairingError.expired
         }
     }
 
     private func beginJoining() {
-        guard !busy else { return }
-        guard let normalized = PairingCode.normalize(codeInput) else {
-            message = "请输入 6 位数字配对码"
-            return
-        }
-        message = nil
-        pollTask?.cancel()
-        sas = ""
-        joiner = nil
-        busy = true
-
-        Task { @MainActor in
-            do {
-                let url = try serviceURL()
-                let transport = try PairingService(baseURL: url)
-                let joiner = try await PairingJoiner.begin(transport: transport, code: normalized)
-                self.joiner = joiner
-                expiresAt = joiner.lookup.expiresAt
-                busy = false
-                pollForHost(joiner: joiner, baseURL: url)
-            } catch {
-                busy = false
-                message = describe(error)
-            }
-        }
-    }
-
-    private func pollForHost(joiner: PairingJoiner, baseURL: URL) {
-        pollTask?.cancel()
-        pollTask = Task { @MainActor in
-            while !Task.isCancelled {
-                if let expiresAt, Date() > expiresAt {
-                    message = "配对码已过期，请让另一台重新生成"
+        guard !working, let code = PairingCode.normalize(codeInput) else { return }
+        stopPairing(keepInput: true)
+        runPairing {
+            let url = try serviceURL()
+            let peer = try await PairingJoiner.begin(transport: try PairingService(baseURL: url), code: code)
+            try Task.checkCancellation()
+            joiner = peer
+            verificationCode = peer.verificationCode
+            working = false
+            while Date() < peer.lookup.expiresAt {
+                let state = try await peer.poll()
+                try Task.checkCancellation()
+                switch state {
+                case .waiting: try await Task.sleep(for: .seconds(2))
+                case .joined(let spaceID, let masterKey, _):
+                    pendingJoin = SyncConfiguration(spaceID: spaceID, deviceID: SyncKeys.randomIdentifier(),
+                                                    masterKey: masterKey, baseURL: url.absoluteString)
                     return
                 }
-                do {
-                    let receive = try await joiner.poll()
-                    if case .joined(let spaceID, let masterKey, let code) = receive {
-                        let config = SyncConfiguration(spaceID: spaceID,
-                                                       deviceID: SyncConfigurationStore.deviceID(),
-                                                       masterKey: masterKey,
-                                                       baseURL: baseURL.absoluteString)
-                        guard SyncConfigurationStore.save(config) else {
-                            message = "无法把同步密钥写入钥匙串"
-                            return
-                        }
-                        // Paired on this build: the first round adopts the
-                        // space's preferences, then it runs right away.
-                        UserDefaults.standard.set(true, forKey: SyncPreferenceSync.adoptKey)
-                        self.config = config
-                        sas = PairingCode.grouped(code)
-                        store.pairingFinished()
-                        return
-                    }
-                } catch {
-                    message = describe(error)
-                    return
-                }
-                try? await Task.sleep(for: .seconds(2))
             }
+            throw PairingError.expired
         }
     }
 
     private func finishHosting() {
-        // Do not consume the slot here. The joining device may still be
-        // polling for the sealed key, and consuming it would turn that poll
-        // into a 410. The slot expires on its own five minutes after it was
-        // created; the ciphertext is already sealed to the joining device.
-        pollTask?.cancel()
-        invitation = nil
-        code = nil
-        sas = ""
+        guard !working, let initiator, let invitation, let verificationCode else { return }
+        runPairing {
+            try await initiator.approve(invitation, matching: verificationCode)
+            try Task.checkCancellation()
+            stopPairing()
+            showingPairing = false
+            store.pairingFinished()
+        }
+    }
+
+    private func finishJoining() {
+        guard let pendingJoin else { return }
+        guard SyncConfigurationStore.save(pendingJoin) else {
+            errorMessage = "无法把同步密钥写入钥匙串"
+            return
+        }
+        UserDefaults.standard.set(true, forKey: SyncPreferenceSync.adoptKey)
+        config = pendingJoin
+        stopPairing()
         showingPairing = false
-        // The other device starts syncing as soon as it has the key; pick up
-        // what it uploaded instead of waiting for the interval.
         store.pairingFinished()
     }
 
-    private func cancelPairing() {
-        pollTask?.cancel()
-        invitation = nil
-        joiner = nil
-        code = nil
-        sas = ""
-        codeInput = ""
-        showingPairing = false
-        if config == nil {
+    private func leaveSpace() {
+        guard !controlsBusy else { return }
+        Task { @MainActor in
+            await store.unpair()
+            config = configurationLoader()
+            stopPairing()
+            showingPairing = false
             mode = .host
         }
     }
 
-    /// Leaves the space. The store removes this device's blob from the
-    /// service, forgets the other devices and says what it could not do.
-    private func clearPairing() {
-        pollTask?.cancel()
-        config = nil
-        code = nil
-        sas = ""
-        codeInput = ""
+    private func cancelPairing() {
+        stopPairing()
         showingPairing = false
-        mode = .host
-        message = nil
-        Task { await store.unpair() }
     }
 
-    private func syncNow() {
-        guard !busy, !store.syncRunning else { return }
-        message = nil
-        Task { @MainActor in
-            await store.syncNow()
-        }
-    }
-
-    private func ensureHostConfiguration(baseURL: URL) async throws -> SyncConfiguration {
-        if let existing = SyncConfigurationStore.load() {
-            guard existing.baseURL == baseURL.absoluteString else {
-                throw PairingError.rejected("base_url_changed")
-            }
-            return existing
-        }
-        let spaceID = SyncKeys.randomIdentifier()
-        let masterKey = SyncKeys.randomMasterKey()
-        let keys = try SyncKeys(masterKey: masterKey, spaceID: spaceID)
-        let service = try SyncService(baseURL: baseURL)
-        _ = try await service.createSpace(spaceID: spaceID, token: keys.authToken,
-                                          authHash: keys.authHash)
-        let configuration = SyncConfiguration(spaceID: spaceID,
-                                              deviceID: SyncConfigurationStore.deviceID(),
-                                              masterKey: masterKey,
-                                              baseURL: baseURL.absoluteString)
-        guard SyncConfigurationStore.save(configuration) else {
-            throw PairingError.cryptoFailed
-        }
-        // A space created on this build shares its preferences; a device that
-        // pairs into it later adopts them on its first round.
-        UserDefaults.standard.set(true, forKey: SyncPreferenceSync.adoptKey)
-        return configuration
+    private func stopPairing(keepInput: Bool = false) {
+        operationID = nil
+        task?.cancel()
+        task = nil
+        working = false
+        invitation = nil
+        initiator = nil
+        joiner = nil
+        pendingJoin = nil
+        verificationCode = nil
+        copied = false
+        errorMessage = nil
+        if !keepInput { codeInput = "" }
     }
 
     private func serviceURL() throws -> URL {
-        let trimmed = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed), url.scheme != nil else {
+        guard let url = URL(string: SyncConfigurationStore.baseURL), url.scheme != nil else {
             throw PairingError.notConfigured
         }
         return url
     }
 
-    private func resetPairingState() {
-        pollTask?.cancel()
-        code = nil
-        sas = ""
-        invitation = nil
-        joiner = nil
-        expiresAt = nil
-        message = nil
+    private func ensureHostConfiguration(baseURL: URL) async throws -> SyncConfiguration {
+        if let config = SyncConfigurationStore.load() { return config }
+        let spaceID = SyncKeys.randomIdentifier()
+        let masterKey = SyncKeys.randomMasterKey()
+        let keys = try SyncKeys(masterKey: masterKey, spaceID: spaceID)
+        let service = try SyncService(baseURL: baseURL)
+        _ = try await service.createSpace(spaceID: spaceID, token: keys.authToken, authHash: keys.authHash)
+        try Task.checkCancellation()
+        let configuration = SyncConfiguration(spaceID: spaceID, deviceID: SyncConfigurationStore.deviceID(),
+                                              masterKey: masterKey, baseURL: baseURL.absoluteString)
+        guard SyncConfigurationStore.save(configuration) else { throw PairingError.cryptoFailed }
+        UserDefaults.standard.set(true, forKey: SyncPreferenceSync.adoptKey)
+        return configuration
     }
 
-    private func describe(_ error: Error) -> String {
-        if let error = error as? PairingError {
-            switch error {
-            case .notConfigured:
-                return "同步服务地址无效：需要 https，本机调试可用 http://127.0.0.1:8899"
-            case .unauthorized:
-                return "配对凭证无效，请重新生成配对码"
-            case .notFound:
-                return "配对码不存在或已过期"
-            case .expired:
-                return "配对码已过期，请重新生成"
-            case .invalidCode:
-                return "请输入 6 位数字配对码"
-            case .invalidResponse:
-                return "同步服务返回了无法识别的数据"
-            case .transport:
-                return "无法连接同步服务，请检查地址和网络"
-            case .cryptoFailed:
-                return "密钥校验失败，请重新配对"
-            case .rejected(let code):
-                switch code {
-                case "pair_attempts_exceeded": return "尝试次数过多，配对码已作废"
-                case "rate_limited": return "操作太频繁，请稍后再试"
-                case "pair_slot_already_paired": return "该配对码已被使用"
-                case "pair_slot_already_sealed": return "该配对码已完成"
-                case "base_url_changed": return "已配对到另一个服务地址，请先解除配对"
-                case "space_taken": return "空间标识冲突，请重新生成"
-                default: return "同步服务返回：\(code)"
-                }
-            }
+    private static func describe(_ error: Error) -> String {
+        switch error as? PairingError {
+        case .notConfigured: return "同步服务地址无效"
+        case .unauthorized: return "配对凭证已失效，请重新生成配对码"
+        case .notFound, .expired: return "配对码不存在或已过期，请重新生成"
+        case .invalidCode: return "请输入 6 位数字配对码"
+        case .invalidResponse: return "同步服务返回了无法识别的配对状态"
+        case .transport: return "无法连接同步服务，请检查网络后重试"
+        case .cryptoFailed: return "安全码或密钥校验失败，请重新配对"
+        case .rejected("rate_limited"): return "操作太频繁，请稍后重试"
+        case .rejected("pair_attempts_exceeded"): return "尝试次数过多，请重新生成配对码"
+        case .rejected("pair_slot_already_paired"), .rejected("pair_slot_already_sealed"): return "这个配对码已使用，请重新生成"
+        default: return "配对未完成，请重试"
         }
-        if let error = error as? SyncError {
-            switch error {
-            case .notConfigured: return "同步配置不完整"
-            case .unauthorized: return "空间凭证无效，请重新配对"
-            case .notFound: return "空间或设备不存在"
-            case .invalidResponse: return "同步服务返回了无法识别的数据"
-            case .transport: return "无法连接同步服务，请检查地址和网络"
-            case .cryptoFailed: return "同步数据无法解密，请检查两台设备是否在同一空间"
-            case .rejected(let code): return "同步服务返回：\(code)"
-            }
-        }
-        return "操作失败，请稍后重试"
     }
 }

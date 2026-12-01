@@ -159,9 +159,13 @@ def usage_rows(snapshot, device):
         daily = value.get("daily_models")
         if not isinstance(daily, list):
             continue
-        app = app_id(src.get("id") or "")
+        source_id = src.get("id") or ""
+        if not isinstance(source_id, str) or source_id.startswith("codexbar:"):
+            continue
+        source_app = source_id.split("#", 1)[0]
         for raw in daily:
-            row = usage_row(raw, app, device)
+            app = raw.get("app") if isinstance(raw, dict) else None
+            row = usage_row(raw, app if _id(app, 64) else source_app, device)
             if row is not None:
                 rows.append(row)
     return rows
@@ -179,7 +183,7 @@ def usage_row(raw, app, device):
         return None
     if not isinstance(app, str) or not app or len(app) > 64:
         return None
-    row = {"date": date, "app": app, "model": model, "device": device}
+    row = {"date": date, "app": app_id(app), "model": model, "device": device}
     for key in USAGE_KEYS:
         row[key] = _count(raw.get(key))
     # "unclassified" is part of the day's total but has no token field of its

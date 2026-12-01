@@ -25,7 +25,7 @@ from .kimi import collect_kimi
 from .kimi_tokens import collect_kimi_tokens
 from .kimi_desktop_tokens import collect_kimi_desktop_tokens
 from .kimi_legacy_tokens import collect_kimi_legacy_tokens
-from .model import SCHEMA_VERSION, SourceError, failed_source, metric, source, timestamp
+from .model import SCHEMA_VERSION, SourceError, failed_source, metric, number, source, timestamp
 from .opencode_tokens import collect_opencode_tokens
 from .mimocode_tokens import collect_mimocode_tokens, collect_deveco_tokens
 from .qoder import collect_qoder
@@ -451,6 +451,7 @@ def collect(config=None,now=None):
     usage=application_usage(sources)
     coverage=coverage_matrix(apps,sources,usage)
     return {"schema_version":SCHEMA_VERSION,"collected_at":timestamp(now),"display_timezone":"Asia/Shanghai",
+            "usage_period_basis":"calendar_days",
             "sources":sources,"coverage":coverage,"application_usage":usage,"exchange_rate":fx,
             "coverage_summary":coverage_summary(coverage),
             "aggregation_policy":"No cross-account balance sums. Each local ledger is counted independently; account usage remains separate."}
@@ -469,6 +470,30 @@ def atomic_json(path,payload):
     os.replace(temp,path)
 
 
+def _read_display_snapshot(path):
+    """Restore a prior snapshot for display, never as an account or refresh baseline."""
+    try:
+        with path.open(encoding="utf-8") as handle:
+            data = json.load(handle)
+        if data["schema_version"] != SCHEMA_VERSION or not isinstance(data["sources"], list):
+            return None
+        number(data["collected_at"]["epoch_seconds"])
+        if not isinstance(data["coverage"], list) or not isinstance(data["coverage_summary"], dict):
+            return None
+        for entry in data["sources"]:
+            if (not isinstance(entry["id"], str) or not isinstance(entry["scope"], str)
+                    or not isinstance(entry["metrics"], dict)):
+                return None
+            if entry["status"] in {"available", "partial"}:
+                entry["status"] = "stale"
+        # Saved reward availability can change between launches. It is a write
+        # action's input, so only a live refresh should offer claim buttons.
+        data.pop("rewards", None)
+        return dict(data, served_from_cache=True, restored_from_disk=True)
+    except (OSError, ValueError, TypeError, KeyError, SourceError, RecursionError):
+        return None
+
+
 class SnapshotService:
     def __init__(self,config=None,collect_fn=collect,clock=time.time):
         self.config=dict(default_config(),**(config or {}))
@@ -478,7 +503,12 @@ class SnapshotService:
         self.lock=threading.Lock()
         self.collect_lock=threading.Lock()
         self.snapshot=None
-        self.last_refresh=0
+        # Old snapshots don't record the collection mode. A local-only
+        # process cannot reuse potentially account-backed data from disk.
+        self._display_snapshot=(None if self.config["local_only"] else
+                                _read_display_snapshot(Path(self.config["runtime_dir"])/"snapshot.json"))
+        self.last_refresh=None
+        self.collection_revision=0
         self.snapshot_accounts={}
         self.generation=0
         # Activity endpoint: an independent lightweight scan with its own
@@ -561,6 +591,12 @@ class SnapshotService:
         with self.lock:
             return self.snapshot
 
+    def snapshot_for_display(self):
+        """Latest usable snapshot regardless of age; never waits for a collector."""
+        with self.lock:
+            data = self.snapshot if self.snapshot is not None else self._display_snapshot
+        return dict(data, served_from_cache=True) if data is not None else None
+
     def pet_frame(self,now=None,offline=False):
         """One PetFrame from cached data. Activity is scanned at most every 5 s (30 s when idle)."""
         current=self.clock() if now is None else float(now)
@@ -632,7 +668,7 @@ class SnapshotService:
             return rewards
 
     def _invalidate(self):
-        self.last_refresh=0
+        self.last_refresh=None
         # Survives a collection that is still running: when it stores its
         # result it must not mark data collected under the old config fresh.
         self.generation+=1
@@ -670,14 +706,18 @@ class SnapshotService:
         return base*3 if (self.config.get("preferences") or {}).get("low_resource_mode") else base
 
     def _cached(self,now):
-        if self.snapshot is None or now-self.last_refresh>=self._ttl():
+        if self.last_refresh is None or not 0 <= now-self.last_refresh < self._ttl():
             return None
+        return self._render_cached(now)
+
+    def _render_cached(self,now):
         out=copy.deepcopy(self.snapshot)
         out["served_from_cache"]=True
         return refresh_forecast_countdowns(refresh_countdowns(out,now),now)
 
     def get(self,force=False):
         with self.lock:
+            revision=self.collection_revision
             if not force:
                 cached=self._cached(self.clock())
                 if cached is not None:return cached
@@ -688,6 +728,10 @@ class SnapshotService:
                 if not force:
                     cached=self._cached(now)
                     if cached is not None:return cached
+                elif revision!=self.collection_revision and self.last_refresh is not None:
+                    # An overlapping force request is already satisfied unless
+                    # configuration changed since that collection began.
+                    return self._render_cached(now)
                 config,generation=self.config.copy(),self.generation
             fresh=self.collect_fn(config,now=now)
             accounts=config.get("web_sessions") or {}
@@ -736,6 +780,8 @@ class SnapshotService:
             with self.lock:
                 self.snapshot_accounts=accounts
                 self.snapshot=fresh
-                self.last_refresh=now if generation==self.generation else 0
+                self._display_snapshot=None
+                self.last_refresh=self.clock() if generation==self.generation else None
+                self.collection_revision+=1
             atomic_json(Path(self.config["runtime_dir"])/"snapshot.json",fresh)
             return copy.deepcopy(fresh)

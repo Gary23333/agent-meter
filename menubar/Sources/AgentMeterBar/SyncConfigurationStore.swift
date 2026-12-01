@@ -128,20 +128,27 @@ enum SyncConfigurationStore {
                                     kSecAttrAccount as String: account]
         let update: [String: Any] = [kSecValueData as String: data]
         let status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
-        if status == errSecSuccess { return true }
+        if status == errSecSuccess {
+            UserDefaults.standard.set(configuration.deviceID, forKey: deviceIDKey)
+            return true
+        }
         guard status == errSecItemNotFound else { return false }
         var attributes = query
         attributes[kSecAttrLabel as String] = "Agent 用量 · 多机同步"
         attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         attributes[kSecValueData as String] = data
-        return SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess
+        guard SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess else { return false }
+        UserDefaults.standard.set(configuration.deviceID, forKey: deviceIDKey)
+        return true
     }
 
-    static func clear() {
+    @discardableResult
+    static func clear() -> Bool {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                     kSecAttrService as String: service,
                                     kSecAttrAccount as String: account]
-        SecItemDelete(query as CFDictionary)
+        let status = SecItemDelete(query as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
     }
 
     private static func read() -> Data? {

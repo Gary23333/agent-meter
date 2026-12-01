@@ -55,7 +55,7 @@
 
 迁移口径（一次性、在删除旧账本读取器之前执行）：本机各直读账本优先。只有当某应用某日在本地账本没有数据时才导入旧账本该日记录——有逐请求行则保留时间戳写入 `detail`，只有日汇总则写入 `daily`。本地该日总量比旧账本低 5% 以上且差额 ≥5 token 时，仅按模型把差额写成 `daily` 补差行；其余日期跳过。旧账本同一日的 `detail` 与 `daily` 只取总量较大的一张，不相加。
 
-tokens 指标按 `today`/`7d`/`30d`/`all` 返回 totals、按 app/model 分组、`daily_buckets` 与 `history` 元数据；`peak_split="request_timestamp_and_daily_rollups"`、`coverage="imported_history_store"`、`dedup_rule="one_time_import_before_local_ledgers"`。`detail` 行按请求时间戳拆峰谷；`daily` 行没有时刻，整组按谷价计价并进入该周期的 `unsplit_models`。同一 app/model 混合两种粒度时，逐请求部分保留 `peak` 和 `offpeak`，日汇总另列 `unsplit`，模型名进入 `mixed_split_models`。滚动窗口起始日只有日汇总且跨越窗口边界时，无法定位到时刻的该日合计暂不计入，日期列入 `boundary_days_omitted`。总 token 为四项之和，缓存命中率分母为零时留空。
+tokens 指标按 `today`/`7d`/`30d`/`all` 返回 totals、按 app/model 分组、`daily_buckets` 与 `history` 元数据。`7d`/`30d` 从北京时间第 7/30 个自然日的零点开始，含今天截至采集时刻。本机与同步用量共用这个时间口径。`peak_split="request_timestamp_and_daily_rollups"`、`coverage="imported_history_store"`、`dedup_rule="one_time_import_before_local_ledgers"`。`detail` 行按请求时间戳拆峰谷，`daily` 行以谷价估算并进入该周期的 `unsplit_models`。同一 app/model 混合两种粒度时，逐请求部分保留 `peak` 和 `offpeak`，日汇总另列 `unsplit`，模型名进入 `mixed_split_models`。总 token 为四项之和，缓存命中率分母为零时留空。
 
 错误码：文件不存在 `history_store_not_found`；读取或结构错误 `history_store_read_failed`；`schema` 不是 1 `unsupported_history_schema`。文件缺失视为没有历史，不影响其他来源。
 
@@ -319,7 +319,9 @@ Qoder 的活动只能用桌面客户端凭据领取，网页 cookie 领不了。
 
 原生参考与后端不是原子读取，使用率差异在 1 个百分点内时标为 `inconclusive_live_drift`，不会算通过；大于该范围则失败。不同账户不进行数值对账。供应方未返回的字段不补零，未知契约直接拒绝解析。
 
-当前 HTTP 服务按请求刷新并缓存，不包含自动轮询调度、开机启动或菜单栏界面。持久化快照用于检查，进程重启会重新采集。运行时数据与第三方安装代码私有缓存都位于 `.runtime/`。
+`GET /v1/snapshot` 按需采集，`POST /v1/refresh` 触发刷新。缓存期限从采集完成后起算，同一轮中的重叠刷新可共用结果。菜单栏客户端负责后台轮询。运行时数据与第三方安装代码的私有缓存都位于 `.runtime/`。
+
+`GET /v1/snapshot/cached` 仅读取最新快照。后端重启后可用磁盘上次数据渲染首屏，响应包含 `restored_from_disk=true`，之前读取成功的来源标为旧数据。缺少可用快照时返回 `404 snapshot_not_cached`。项目、数据状态和周期对照也使用已采集的数据，同步历史在首次采集前即可读取其他设备的记录。
 
 ## 续费字段（schema 2）
 
@@ -400,6 +402,8 @@ Design 读取 `next_credit_refresh_time`；原 `reset_time` 中的 membership_cr
 - `GET /v1/export/json` / `GET /v1/export/csv`：只投影缓存快照（`peek()`，**绝不触发采集**；无快照=空导出）。
 - JSON：{schema:1, generated_at, timezone, usage_daily[], quota_observations[], cards|null}。usage_daily 行带 ledger 署名（date/ledger/app/model/requests/fresh_input/output/reasoning/cache_read/cache_write/unclassified/total_tokens），各账本独立不合并；codex 官方账户用量在 account_tokens 天然排除。CSV 同字段平铺、CRLF、RFC4180、按 (date,ledger,app,model) 排序、缺失为空单元格。
 - **金额不导出**（价格表是估算口径，只给原始量）。
+- `GET /v1/export/all-devices/json` / `GET /v1/export/all-devices/csv`：手动选择时导出本机和已同步设备的逐日用量。JSON 标记 `scope="all_devices"`，CSV 加入 `device` 列。`local` 为本机，`synced-1` 等仅为本次文件内的编号。已同步行没有原账本编号，保留为空。导出仅含用量字段，设备名字、原设备标识、账户额度和奖卡留在原处。
+- `GET /v1/periods/week` / `GET /v1/periods/month` 返回本机自然周期对照。`GET /v1/periods/all-devices/week` / `GET /v1/periods/all-devices/month` 同样以北京时间自然日汇总，并加入缓存中其他设备的数据。`scope` 分别为 `local` 或 `all_devices`。
 
 ### 签到扩展（snapshot.rewards）
 

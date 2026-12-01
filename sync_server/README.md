@@ -97,3 +97,10 @@ python3 -m unittest discover -s sync_server/tests -t .
 ```
 
 测试全部在 loopback 上跑，不访问外网。
+
+
+### 设备移除
+
+新版 macOS 客户端用 `DELETE /v1/sync/{space_id}/{device_id}/membership` 移除另一台设备。服务端删除已有密文并记住该设备编号。同一编号再上传会收到 `410 device_removed`。仍在空间内的新版客户端在成功读取设备清单后清除已消失的本机缓存。普通 `DELETE /v1/sync/{space_id}/{device_id}` 用于主动退出，也供新版客户端在旧服务器上清除记录。旧服务器仍允许同一编号再次上传。重新配对会分配新的设备编号。
+
+设备编号的移除适用于常规客户端同步。空间内的设备使用共享密钥，因密钥泄露而需要撤销访问时，应建立新空间，再连接保留的设备。

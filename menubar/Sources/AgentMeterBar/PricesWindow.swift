@@ -28,8 +28,9 @@ enum PricesWindow {
     }
 }
 
-struct PriceRow: Identifiable, Equatable {
-    var id: String
+struct PriceRow: Identifiable {
+    let id = UUID()
+    var pattern: String
     var input: String
     var cacheRead: String
     var cacheWrite: String
@@ -37,11 +38,30 @@ struct PriceRow: Identifiable, Equatable {
     /// Peak-hour multiplier: the price above is the off-peak base.
     var peakMultiplier: String
     var converted: Bool
-    var synced = false
+    var synced: Bool
+
+    init(pattern: String, raw: JSON = .null, converted: Bool = false, synced: Bool = false) {
+        self.pattern = pattern
+        let emptyPrice = raw.isNull ? "" : "0"
+        input = Self.editableNumber(raw["input"], fallback: emptyPrice)
+        cacheRead = Self.editableNumber(raw["cache_read"], fallback: emptyPrice)
+        cacheWrite = Self.editableNumber(raw["cache_write"], fallback: emptyPrice)
+        output = Self.editableNumber(raw["output"], fallback: emptyPrice)
+        peakMultiplier = Self.editableNumber(raw["peak_multiplier"], fallback: "1")
+        self.converted = converted
+        self.synced = synced
+    }
+
+    private static func editableNumber(_ value: JSON, fallback: String) -> String {
+        guard let number = value.double, number.isFinite else { return fallback }
+        let text = value.string ?? String(number)
+        return text.hasSuffix(".0") ? String(text.dropLast(2)) : text
+    }
 }
 
 struct ModelBindingRow: Identifiable {
-    var id: String
+    let id = UUID()
+    var alias: String
     var target: String
 }
 
@@ -59,7 +79,7 @@ struct PricesView: View {
     @State private var userPatterns: [String: Set<String>] = [:]
     @State private var drafts: [String: [PriceRow]] = [:]
 
-    private var pricedTargets: [String] { rows.map(\.id).filter { !$0.isEmpty }.sorted() }
+    private var pricedTargets: [String] { Set(rows.map(\.pattern).filter { !$0.isEmpty }).sorted() }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -114,8 +134,7 @@ struct PricesView: View {
 
                 Spacer()
                 Button("添加自定义价格") {
-                    rows.insert(PriceRow(id: "", input: "", cacheRead: "", cacheWrite: "", output: "",
-                                         peakMultiplier: "1", converted: false), at: 0)
+                    rows.insert(PriceRow(pattern: ""), at: 0)
                 }
                 Button("保存修改") { Task { await save() } }.buttonStyle(.borderedProminent)
             }
@@ -130,7 +149,7 @@ struct PricesView: View {
                 ForEach($rows) { $row in
                     HStack(spacing: 7) {
                         VStack(alignment: .leading, spacing: 2) {
-                            TextField("模型 ID 或匹配片段", text: $row.id).textFieldStyle(.roundedBorder)
+                            TextField("模型 ID 或匹配片段", text: $row.pattern).textFieldStyle(.roundedBorder)
                             HStack(spacing: 4) {
                                 if row.synced { Label("目录", systemImage: "icloud") }
                                 if row.converted { Text("折算") }
@@ -143,7 +162,10 @@ struct PricesView: View {
                         numField("缓存写", $row.cacheWrite)
                         numField("输出", $row.output)
                         numField("倍率", $row.peakMultiplier, width: 64)
-                        Button { rows.removeAll { $0.id == row.id } } label: { Image(systemName: "minus.circle") }
+                        Button {
+                            let removed = row.id
+                            rows.removeAll { $0.id == removed }
+                        } label: { Image(systemName: "minus.circle") }
                             .buttonStyle(.borderless).foregroundStyle(.red)
                             .help("从个人价格表移除；内置或目录条目会在下次同步后恢复")
                     }
@@ -161,7 +183,7 @@ struct PricesView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button("从当前统计补未定价模型") { addMissingFromSnapshot() }
-                Button("添加绑定") { bindings.append(ModelBindingRow(id: "", target: "")) }
+                Button("添加绑定") { bindings.append(ModelBindingRow(alias: "", target: "")) }
             }
             .controlSize(.small)
             HStack {
@@ -177,7 +199,7 @@ struct PricesView: View {
                 }
                 ForEach($bindings) { $binding in
                     HStack(spacing: 12) {
-                        TextField("例如 kimi-k3.1-pro-preview", text: $binding.id)
+                        TextField("例如 kimi-k3.1-pro-preview", text: $binding.alias)
                             .textFieldStyle(.roundedBorder)
                         Image(systemName: "arrow.right").foregroundStyle(.tertiary)
                         Picker("计费模型", selection: $binding.target) {
@@ -185,7 +207,10 @@ struct PricesView: View {
                             ForEach(pricedTargets, id: \.self) { Text($0).tag($0) }
                         }
                         .labelsHidden().frame(width: 260)
-                        Button { bindings.removeAll { $0.id == binding.id } } label: { Image(systemName: "minus.circle") }
+                        Button {
+                            let removed = binding.id
+                            bindings.removeAll { $0.id == removed }
+                        } label: { Image(systemName: "minus.circle") }
                             .buttonStyle(.borderless).foregroundStyle(.red)
                     }
                 }
@@ -242,20 +267,14 @@ struct PricesView: View {
             let converted = Set(json["converted_patterns"].array.compactMap(\.string))
             let catalog = json["catalog"].object
             rows = json["models"].object.keys.sorted().map { pattern in
-                let p = json["models"][pattern]
-                return PriceRow(id: pattern,
-                                input: p["input"].double.map { Fmt.trim($0) } ?? "0",
-                                cacheRead: p["cache_read"].double.map { Fmt.trim($0) } ?? "0",
-                                cacheWrite: p["cache_write"].double.map { Fmt.trim($0) } ?? "0",
-                                output: p["output"].double.map { Fmt.trim($0) } ?? "0",
-                                peakMultiplier: p["peak_multiplier"].double.map { Fmt.trim($0) } ?? "1",
+                return PriceRow(pattern: pattern, raw: json["models"][pattern],
                                 converted: converted.contains(pattern), synced: catalog[pattern] != nil)
             }
             originals[currency] = rows
             userPatterns[currency] = Set(json["user_patterns"].array.compactMap(\.string))
             if requested == nil {
-                bindings = json["aliases"].object.map { ModelBindingRow(id: $0.key, target: $0.value.string ?? "") }
-                    .sorted { $0.id < $1.id }
+                bindings = json["aliases"].object.map { ModelBindingRow(alias: $0.key, target: $0.value.string ?? "") }
+                    .sorted { $0.alias < $1.alias }
             }
             let sync = json["sync"]
             syncMessage = sync["synced_at"].double.map { "目录 \(Fmt.moment(Date(timeIntervalSince1970: $0), now: Date())) · \(Int(sync["model_count"].double ?? 0)) 个模型" }
@@ -279,7 +298,7 @@ struct PricesView: View {
     private func addMissingFromSnapshot() {
         guard let snapshot = store.snapshot else { return }
         let countBefore = bindings.count
-        var names = Set(bindings.map { Catalog.modelKey($0.id) })
+        var names = Set(bindings.map { Catalog.modelKey($0.alias) })
         for source in snapshot.sources {
             guard let value = source.metric("tokens")?.value else { continue }
             for group in value["periods"]["all"]["groups"].array {
@@ -287,9 +306,9 @@ struct PricesView: View {
                 let short = Catalog.modelLabel(full)
                 let key = Catalog.modelKey(short)
                 guard !short.isEmpty, short != "unknown", !names.contains(key) else { continue }
-                let priced = rows.contains { !Catalog.modelKey($0.id).isEmpty && key.contains(Catalog.modelKey($0.id)) }
+                let priced = rows.contains { !Catalog.modelKey($0.pattern).isEmpty && key.contains(Catalog.modelKey($0.pattern)) }
                 if !priced {
-                    bindings.append(ModelBindingRow(id: short, target: ""))
+                    bindings.append(ModelBindingRow(alias: short, target: ""))
                     names.insert(key)
                 }
             }
@@ -299,15 +318,15 @@ struct PricesView: View {
 
     private func save() async {
         guard let client = store.backendClient else { message = "后端未连接"; return }
-        let baseline = Dictionary((originals[currency] ?? []).map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        let baseline = Dictionary((originals[currency] ?? []).map { ($0.pattern, $0) }, uniquingKeysWith: { _, last in last })
         var models: [String: [String: Double]] = [:]
         func num(_ s: String) -> Double { Double(s.replacingOccurrences(of: ",", with: ".")) ?? 0 }
         for row in rows {
-            let old = baseline[row.id]
+            let old = baseline[row.pattern]
             let changed = old == nil || old?.input != row.input || old?.cacheRead != row.cacheRead
                 || old?.cacheWrite != row.cacheWrite || old?.output != row.output
-            guard changed || userPatterns[currency, default: []].contains(row.id) else { continue }
-            let pattern = row.id.trimmingCharacters(in: .whitespaces)
+            guard changed || userPatterns[currency, default: []].contains(row.pattern) else { continue }
+            let pattern = row.pattern.trimmingCharacters(in: .whitespaces)
             guard !pattern.isEmpty else { continue }
             guard [row.input, row.cacheRead, row.cacheWrite, row.output].allSatisfy({
                 guard let n = Double($0.replacingOccurrences(of: ",", with: ".")) else { return false }
@@ -320,14 +339,14 @@ struct PricesView: View {
         // keep following future catalogue updates.
         var peakMultipliers: [String: Double] = [:]
         for row in rows {
-            let pattern = row.id.trimmingCharacters(in: .whitespaces)
+            let pattern = row.pattern.trimmingCharacters(in: .whitespaces)
             guard !pattern.isEmpty else { continue }
             let multiplier = num(row.peakMultiplier)
             peakMultipliers[pattern] = multiplier > 0 ? multiplier : 1
         }
         var aliases: [String: String] = [:]
         for row in bindings {
-            let id = row.id.trimmingCharacters(in: .whitespaces)
+            let id = row.alias.trimmingCharacters(in: .whitespaces)
             let target = row.target.trimmingCharacters(in: .whitespaces)
             if !id.isEmpty, !target.isEmpty { aliases[Catalog.modelKey(id)] = target }
         }

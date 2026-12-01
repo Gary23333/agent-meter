@@ -79,7 +79,7 @@ final class ReportTests: XCTestCase {
         XCTAssertEqual(report.deepseek.offpeakTokens, 0)
         XCTAssertEqual(report.deepseek.offpeakCosts["CNY"], 2)
         XCTAssertEqual(report.unpricedModels, ["unpriced-model"])
-        XCTAssertEqual(report.scopeLabel, "多设备消耗")
+        XCTAssertEqual(report.scopeLabel, "全部设备")
         XCTAssertTrue(report.sourceNote.contains("本机与已同步设备"))
         XCTAssertNil(ReportData.build(snapshot: snap, remote: remote, period: .today, now: Date()))
     }
@@ -107,8 +107,10 @@ final class ReportTests: XCTestCase {
         let remote = try json("""
         {"device_count":0,"periods":{"7d":{"images":{"count":3,"cost":{"unit":"CNY","amount":2}}}}}
         """)
-        let localReport = try XCTUnwrap(ReportData.build(snapshot: snap, period: .week, now: Date()))
+        let localReport = try XCTUnwrap(ReportData.build(snapshot: snap, remote: remote, period: .week,
+                                                        scope: .local, now: Date()))
         XCTAssertEqual(localReport.imageUsage?.calls, 4)
+        XCTAssertEqual(localReport.imageUsage?.images, 8)
         XCTAssertEqual(localReport.scopeLabel, "本机消耗")
         let report = try XCTUnwrap(ReportData.build(snapshot: snap, remote: remote, period: .week, now: Date()))
         XCTAssertFalse(report.hasTokenUsage)
@@ -137,6 +139,43 @@ final class ReportTests: XCTestCase {
 
     func testEmptySnapshotHasNoReport() throws {
         XCTAssertNil(ReportData.build(snapshot: try snapshot("[]"), period: .today, now: Date()))
+    }
+
+    func testRemoteAndLocalApplicationAliasesMergeAndLocalScopeExcludesPeer() throws {
+        let snap = try snapshot("""
+        [{"id":"dsh","metrics":{"tokens":{"value":{"periods":{"7d":{"totals":{"total_tokens":15},
+           "groups":[{"app":"dsh","model":"deepseek-v3","total_tokens":15}]}}}}}}]
+        """)
+        let remote = try json("""
+        {"periods":{"7d":{"totals":{"total_tokens":25},"device_count":1,
+          "groups":[{"app":"deepseek_harness","model":"deepseek-v3","total_tokens":25}],
+          "unmatched_models":["deepseek-v3"]}}}
+        """)
+        let all = try XCTUnwrap(ReportData.build(snapshot: snap, remote: remote, period: .week, now: Date()))
+        let local = try XCTUnwrap(ReportData.build(snapshot: snap, remote: remote, period: .week,
+                                                   scope: .local, now: Date()))
+        XCTAssertEqual(all.apps.map(\.id), ["deepseek_harness"])
+        XCTAssertEqual(all.models.map(\.tokens), [40])
+        XCTAssertEqual(all.unpricedModels, ["deepseek-v3"])
+        XCTAssertEqual(local.totalTokens, 15)
+        XCTAssertEqual(local.scopeLabel, "本机消耗")
+        XCTAssertFalse(local.hasSyncedUsage)
+    }
+
+    func testLegacyRestoredAndRemoteCalendarWindowsStaySeparate() throws {
+        let snap = Snapshot(try json("""
+        {"restored_from_disk":true,"collected_at":{"epoch_seconds":1796058000},
+         "sources":[{"id":"codex","metrics":{"tokens":{"value":{"periods":{
+           "7d":{"totals":{"total_tokens":15},"groups":[]}}}}}}]}
+        """))
+        let remote = try json("""
+        {"periods":{"7d":{"totals":{"total_tokens":25},"device_count":1,"groups":[]}}}
+        """)
+        let report = try XCTUnwrap(ReportData.build(snapshot: snap, remote: remote, period: .week, now: Date()))
+        XCTAssertEqual(report.totalTokens, 15)
+        XCTAssertTrue(report.restoredLegacyWindow)
+        XCTAssertTrue(report.sourceNote.contains("等待统计周期对齐"))
+        XCTAssertEqual(report.usageThrough, snap.collectedAt)
     }
 
     func testMergedCacheReusesOnlyCurrentSnapshotPeriods() throws {

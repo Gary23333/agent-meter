@@ -82,6 +82,8 @@ class StatusPayloadTests(unittest.TestCase):
                                   "disabled_sources": ["forecast"]}}
         out = collection_status(snapshot, config, NOW)
         self.assertTrue(out["low_resource_mode"])
+        self.assertEqual(out["cache_ttl_seconds"], 120)
+        self.assertEqual(out["effective_cache_ttl_seconds"], 360)
         self.assertEqual(out["skipped_ledgers"], ["gemini"])
         self.assertEqual(out["stale_sources"], ["codex"])
         self.assertEqual(out["unpriced_models"], ["mystery-x"])

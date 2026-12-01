@@ -76,7 +76,8 @@ struct ShareCard: View {
     }
 
     private var sourceCredit: String {
-        (data.hasSyncedUsage ? "含已同步设备记录" : "数据来自本机账本") + " · 不含对话内容"
+        (data.hasSyncedUsage ? "含已同步设备记录" : "数据来自本机账本")
+            + (data.restoredFromDisk ? " · 含上次采集记录" : "") + " · 不含对话内容"
     }
 
     @ViewBuilder private var footerRow: some View {

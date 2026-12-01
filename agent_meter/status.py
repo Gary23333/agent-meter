@@ -27,6 +27,7 @@ def collection_status(snapshot, config, now):
                         "last_error": (src.get("diagnostics") or {}).get("last_error")})
     preferences = config.get("preferences") or {}
     low_resource = bool(preferences.get("low_resource_mode"))
+    ttl = config.get("cache_ttl_seconds", 120)
     return {
         "schema_version": 1,
         "generated_at": timestamp(now),
@@ -34,7 +35,8 @@ def collection_status(snapshot, config, now):
         "served_from_cache": snapshot.get("served_from_cache", False),
         "low_resource_mode": low_resource,
         "skipped_ledgers": (preferences.get("skip_ledgers_low_resource") or []) if low_resource else [],
-        "cache_ttl_seconds": config.get("cache_ttl_seconds", 120),
+        "cache_ttl_seconds": ttl,
+        "effective_cache_ttl_seconds": ttl * 3 if low_resource else ttl,
         "sources": sources,
         "stale_sources": stale,
         "unpriced_models": sorted(unpriced),

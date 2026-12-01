@@ -219,9 +219,21 @@ final class PairingHandoffTests: XCTestCase {
             return XCTFail("the joining device should be waiting")
         }
 
-        guard case .sealed(let sasA) = try await initiator.poll(invitation) else {
-            return XCTFail("the first device should have sealed the key")
+        guard case .needsApproval(let sasA) = try await initiator.poll(invitation) else {
+            return XCTFail("the first device should show a verification code")
         }
+        XCTAssertEqual(sasA, joiner.verificationCode)
+        guard case .waiting = try await joiner.poll() else {
+            return XCTFail("reading the code must not release the key")
+        }
+        let wrong = sasA == "000000" ? "111111" : "000000"
+        do {
+            try await initiator.approve(invitation, matching: wrong)
+            XCTFail("a mismatched code must not release the key")
+        } catch {
+            XCTAssertEqual(error as? PairingError, .cryptoFailed)
+        }
+        try await initiator.approve(invitation, matching: sasA)
         guard case .joined(let joinedSpace, let joinedMaster, let sasB) = try await joiner.poll() else {
             return XCTFail("the joining device should have received the key")
         }

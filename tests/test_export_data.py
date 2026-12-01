@@ -6,7 +6,7 @@ import unittest
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from agent_meter.export_data import CSV_COLUMNS, export_csv, export_payload
+from agent_meter.export_data import ALL_DEVICE_COLUMNS, CSV_COLUMNS, export_all_csv, export_all_payload, export_csv, export_payload
 from agent_meter.model import timestamp
 
 ZONE = ZoneInfo("Asia/Shanghai")
@@ -327,6 +327,30 @@ class CsvTests(unittest.TestCase):
 
     def test_empty_snapshot_header_only(self):
         self.assertEqual(export_csv({}), ",".join(CSV_COLUMNS) + "\r\n")
+
+
+class AllDeviceExportTests(unittest.TestCase):
+    def test_opt_in_keeps_usage_but_excludes_sync_device_metadata_and_cards(self):
+        snap = snapshot(source("dsh", tokens=metric({"daily_models": [daily_row(app="dsh")]})),
+                        collection={"stats": {"total_cards": 9}})
+        store = {"local_device": "opaque-local", "devices": {
+            "opaque-local": {"rows": [daily_row(total_tokens=999)]},
+            "opaque-peer": {"name": "Peer display name", "rows": [daily_row(model="=remote-model", app="mcode")]},
+        }}
+        payload = export_all_payload(snap, store, NOW)
+        self.assertEqual(payload["scope"], "all_devices")
+        self.assertEqual([r["app"] for r in payload["usage_daily"]], ["deepseek_harness", "minimax_code"])
+        self.assertEqual([r["device"] for r in payload["usage_daily"]], ["local", "synced-1"])
+        self.assertEqual(sum(r["total_tokens"] for r in payload["usage_daily"]), 318)
+        self.assertNotIn("opaque-", json.dumps(payload))
+        self.assertNotIn("Peer display name", json.dumps(payload))
+        self.assertNotIn("cards", payload)
+        self.assertNotIn("quota_observations", payload)
+        csv_rows = list(csv.reader(io.StringIO(export_all_csv(snap, store))))
+        self.assertEqual(csv_rows[0], list(ALL_DEVICE_COLUMNS))
+        self.assertEqual(csv_rows[2][ALL_DEVICE_COLUMNS.index("model")], "'=remote-model")
+        self.assertEqual(len(export_payload(snap, NOW)["usage_daily"]), 1)
+        self.assertEqual(list(csv.reader(io.StringIO(export_csv(snap))))[0], list(CSV_COLUMNS))
 
 
 if __name__ == "__main__":

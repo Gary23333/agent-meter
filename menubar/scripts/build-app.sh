@@ -163,18 +163,16 @@ codesign --verify --deep --strict "$app"
 
 # Optional notarization in dist mode when credentials are provided.
 if [ "$SIGN_MODE" = "dist" ]; then
-    if [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_APP_SPECIFIC_PASSWORD:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ]; then
-        zip_path="$(dirname "$app")/$(basename "$app" .app).zip"
-        ditto -c -k --keepParent "$app" "$zip_path"
-        xcrun notarytool submit "$zip_path" \
-            --apple-id "$APPLE_ID" \
-            --password "$APPLE_APP_SPECIFIC_PASSWORD" \
-            --team-id "$APPLE_TEAM_ID" \
-            --wait
-        xcrun stapler staple "$app"
-        rm -f "$zip_path"
+    . "$root/scripts/notarization.sh"
+    if notarization_configured; then
+        (
+            work="$(mktemp -d "${TMPDIR:-/tmp}/agentmeter-notary.XXXXXXXX")"
+            trap 'rm -rf -- "$work"' EXIT
+            ditto -c -k --keepParent "$app" "$work/AgentMeter.zip"
+            notarize_and_staple "$work/AgentMeter.zip" "$app"
+        )
     else
-        echo "note: notarization skipped (set APPLE_ID / APPLE_APP_SPECIFIC_PASSWORD / APPLE_TEAM_ID to enable)" >&2
+        echo "note: notarization skipped (set AGENT_METER_NOTARY_PROFILE or the Apple credential environment variables)" >&2
     fi
 fi
 echo "$app"

@@ -273,8 +273,10 @@ class DesignMediaCreditsTests(unittest.TestCase):
         def at(seconds, cid):
             return entry(cid, "video", seconds * 1000, "test-video-second", "480p", seconds=1)
 
-        entries = [at(TODAY_START, "b1"), at(TODAY_START - 1, "b2"), at(NOW - 7 * DAY, "b3"),
-                   at(NOW - 7 * DAY - 1, "b4"), at(NOW - 30 * DAY, "b5"), at(NOW - 30 * DAY - 1, "b6"),
+        week_start = int(datetime(2026, 11, 6, tzinfo=ZONE).timestamp())
+        month_start = int(datetime(2026, 10, 14, tzinfo=ZONE).timestamp())
+        entries = [at(TODAY_START, "b1"), at(TODAY_START - 1, "b2"), at(week_start, "b3"),
+                   at(week_start - 1, "b4"), at(month_start, "b5"), at(month_start - 1, "b6"),
                    at(NOW + 1, "future"), at(NOW, "b7")]
         periods = self.value(entries)["periods"]
         self.assertEqual(periods["today"]["totals"],
@@ -285,8 +287,8 @@ class DesignMediaCreditsTests(unittest.TestCase):
         self.assertEqual(periods["30d"]["totals"]["credits"], "192")
         self.assertEqual(periods["all"]["totals"]["tasks"], 7)
         self.assertEqual(periods["all"]["totals"]["credits"], "224")
-        self.assertEqual(periods["7d"]["start"]["epoch_seconds"], NOW - 7 * DAY)
-        self.assertEqual(periods["30d"]["start"]["epoch_seconds"], NOW - 30 * DAY)
+        self.assertEqual(periods["7d"]["start"]["epoch_seconds"], week_start)
+        self.assertEqual(periods["30d"]["start"]["epoch_seconds"], month_start)
 
     def test_dedup_across_project_ledgers(self):
         with tempfile.TemporaryDirectory() as tmp:

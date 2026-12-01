@@ -108,30 +108,30 @@ def _pct(current, previous):
     return round((current - previous) / previous * 100, 2)
 
 
-def compute_period_report(snapshot, table, now, kind="week", zone=DISPLAY_ZONE):
+def compute_period_report(snapshot, table, now, kind="week", zone=DISPLAY_ZONE, *, remote_usage=None):
     previous_start, current_start, current_end = calendar_bounds(now, kind, zone)
     prev_date, cur_date, end_date = (_date(previous_start, zone), _date(current_start, zone),
                                      _date(current_end, zone))
-    current_rows, previous_rows, gaps = [], [], []
+    rows, gaps = [], []
     for src in snapshot.get("sources", []):
+        if src["id"].startswith("codexbar:"):
+            continue
         tokens = src.get("metrics", {}).get("tokens") or {}
         if tokens.get("status") not in {"available", "partial", "stale"}:
             continue
         value = tokens.get("value") or {}
         if "periods" not in value:
             continue
-        rows = value.get("daily_models")
-        if not isinstance(rows, list):
+        daily = value.get("daily_models")
+        if not isinstance(daily, list):
             gaps.append(src["id"])
             continue
-        app = app_id(src["id"])
-        for row in rows:
-            row = dict(row)
-            row.setdefault("app", app)
-            if prev_date <= row.get("date", "") < cur_date:
-                previous_rows.append(row)
-            if cur_date <= row.get("date", "") <= end_date:
-                current_rows.append(row)
+        app = src["id"].split("#", 1)[0]
+        rows.extend({**row, "app": app_id(row.get("app") or app)} for row in daily)
+    if remote_usage is not None:
+        rows.extend({**row, "app": app_id(row.get("app") or "unknown")} for row in remote_usage)
+    previous_rows = [row for row in rows if prev_date <= row.get("date", "") < cur_date]
+    current_rows = [row for row in rows if cur_date <= row.get("date", "") <= end_date]
     current = _window(current_rows, cur_date, end_date, table, None)
     previous = _window(previous_rows, prev_date, _date(current_start - 86400, zone), table, None)
     # 当前日尚未结束，不能与完整上期作等长比较；按已结束的相同天数对齐。
@@ -155,6 +155,7 @@ def compute_period_report(snapshot, table, now, kind="week", zone=DISPLAY_ZONE):
     return {
         "schema_version": 1,
         "kind": kind,
+        "scope": "all_devices" if remote_usage is not None else "local",
         "timezone": str(zone),
         "generated_at": timestamp(now),
         "current": {"start": timestamp(current_start), "end": timestamp(current_end), **current},

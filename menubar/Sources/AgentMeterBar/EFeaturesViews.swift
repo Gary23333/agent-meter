@@ -247,7 +247,7 @@ struct PeriodReport {
         if comparablePrevious == 0 { return comparableCurrent == 0 ? "双方均为 0" : "上期为 0 · 不计算增幅" }
         let delta = (Double(comparableCurrent) - Double(comparablePrevious)) / Double(comparablePrevious) * 100
         if delta > 99999 { return ">99999%" }
-        return String(format: "%@%.1f%%", delta > 0 ? "+" : "", abs(delta))
+        return String(format: "%@%.1f%%", delta > 0 ? "+" : "", delta)
     }
 }
 
@@ -255,19 +255,15 @@ struct PeriodCompareCard: View {
     @Environment(UsageStore.self) private var store
     @AppStorage("periodCompareKind") private var kind = "week"
 
-    private var report: PeriodReport? { kind == "week" ? store.weekReport : store.monthReport }
-
-    /// This card still reads the backend's local-only period report. Say so
-    /// once a remote device is merged into the usage page above it.
-    private var scopePrefix: String {
-        (store.syncHistory?["usage"]["device_count"].double ?? 0) > 0 ? "本机" : ""
-    }
+    private var remoteUsage: JSON? { store.syncHistory?["usage"] }
+    private var scope: UsageScope { remoteUsage?.isNull == false ? .allDevices : .local }
+    private var report: PeriodReport? { store.periodReport(kind: kind, scope: scope) }
 
     var body: some View {
         Card {
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text(scopePrefix + (kind == "week" ? "本周环比" : "本月环比"))
+                    Text((kind == "week" ? "本周环比" : "本月环比") + " · " + scope.label)
                         .font(.system(size: 13, weight: .medium))
                     Spacer()
                     Picker("", selection: $kind) {
@@ -308,7 +304,9 @@ struct PeriodCompareCard: View {
                 }
             }
         }
-        .task(id: kind) { await store.loadReport(kind: kind) }
+        .task(id: kind) { await store.loadReport(kind: kind, scope: scope) }
+        .onChange(of: remoteUsage) { Task { await store.loadReport(kind: kind, scope: scope, force: true) } }
+        .onChange(of: store.snapshot?.identity) { Task { await store.loadReport(kind: kind, scope: scope, force: true) } }
     }
 
     private func comparisonText(_ report: PeriodReport) -> String {
@@ -355,7 +353,8 @@ struct StatusFeed {
         disabled = json["disabled_sources"].array.compactMap(\.string)
         lowResource = json["low_resource_mode"].bool ?? false
         skipped = json["skipped_ledgers"].array.compactMap(\.string)
-        ttl = Int(json["cache_ttl_seconds"].double ?? 120)
+        let baseTTL = json["cache_ttl_seconds"].double ?? 120
+        ttl = Int(json["effective_cache_ttl_seconds"].double ?? baseTTL)
         snapshotAt = json["snapshot_at"]["display"].string
         fromCache = json["served_from_cache"].bool ?? false
     }
@@ -396,12 +395,22 @@ struct DataStatusView: View {
                     Text("数据状态").font(.system(size: 16, weight: .semibold, design: .rounded))
                     Spacer()
                     IconButton(symbol: "arrow.clockwise", help: "刷新状态") {
-                        Task { await store.loadStatus(force: true); await store.fetch(force: false) }
+                        Task { await store.loadStatus(force: true) }
                     }
+                    .disabled(store.isStatusLoading)
+                }
+                if let error = store.statusError {
+                    Text("状态读取失败：\(error)")
+                        .font(.system(size: 11)).themeForeground(.secondary)
                 }
                 if let feed = store.statusFeed {
-                    Text("快照 \(feed.snapshotAt ?? "未知")\(feed.fromCache ? " · 缓存命中" : "") · 缓存 TTL \(feed.ttl) 秒")
-                        .font(.system(size: 11)).themeForeground(.secondary)
+                    if let observed = feed.snapshotAt {
+                        Text("快照 \(observed)\(feed.fromCache ? " · 缓存" : "") · 缓存期限 \(feed.ttl) 秒")
+                            .font(.system(size: 11)).themeForeground(.secondary)
+                    } else {
+                        Text("等待首次采集")
+                            .font(.system(size: 11)).themeForeground(.secondary)
+                    }
                     ForEach(feed.rows) { row in
                         HStack(spacing: 8) {
                             Circle().fill(Catalog.statusColor(row.status)).frame(width: 7, height: 7)
@@ -437,13 +446,14 @@ struct DataStatusView: View {
                                 .font(.system(size: 12))
                         }
                     }
-                } else {
+                } else if store.isStatusLoading {
                     ProgressView().controlSize(.small)
                 }
             }
             .padding(16)
         }
         .task { await store.loadStatus() }
+        .onChange(of: store.snapshot?.identity) { Task { await store.loadStatus(force: true) } }
         .themedRoot(store.theme)
     }
 }

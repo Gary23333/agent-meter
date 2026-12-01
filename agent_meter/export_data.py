@@ -10,10 +10,12 @@ import io
 
 from .applications import app_id
 from .model import DISPLAY_ZONE, timestamp
+from .sync_store import remote_rows
 
 EXPORT_SCHEMA = 1
 CSV_COLUMNS = ("date", "ledger", "app", "model", "requests", "fresh_input", "output",
                "reasoning", "cache_read", "cache_write", "unclassified", "total_tokens")
+ALL_DEVICE_COLUMNS = ("device", *CSV_COLUMNS)
 _TOKEN_FIELDS = ("fresh_input", "output", "reasoning", "cache_read", "cache_write", "unclassified")
 _DATA_STATUSES = {"available", "partial", "stale"}
 
@@ -124,9 +126,48 @@ def export_payload(snapshot, now):
 
 
 def export_csv(snapshot):
+    return _csv(_usage_daily(snapshot), CSV_COLUMNS)
+
+
+def _all_device_rows(snapshot, store):
+    rows = []
+    for row in _usage_daily(snapshot):
+        if str(row["ledger"] or "").startswith("codexbar:"):
+            continue
+        app = row["app"]
+        rows.append({**row, "app": app_id(app) if isinstance(app, str) else None, "device": "local"})
+    aliases = {}
+    for device, row in remote_rows(store, "rows"):
+        alias = aliases.setdefault(device, f"synced-{len(aliases) + 1}")
+        # Select measured fields only. Remote device names and IDs remain in the sync store.
+        projected = {key: row.get(key) for key in CSV_COLUMNS if key != "ledger"}
+        app = projected["app"]
+        rows.append({**projected, "app": app_id(app) if isinstance(app, str) else None,
+                     "ledger": None, "device": alias})
+    return sorted(rows, key=lambda r: tuple(str(r[k] or "") for k in ("date", "device", "app", "model")))
+
+
+def export_all_payload(snapshot, store, now):
+    """Opt-in history export for all devices. No account, device identity, or card data."""
+    return {"schema": EXPORT_SCHEMA, "scope": "all_devices", "generated_at": timestamp(now),
+            "timezone": str(DISPLAY_ZONE), "usage_daily": _all_device_rows(snapshot, store)}
+
+
+def export_all_csv(snapshot, store):
+    return _csv(_all_device_rows(snapshot, store), ALL_DEVICE_COLUMNS, sanitize=True)
+
+
+def _csv(rows, columns, *, sanitize=False):
+    def cell(value):
+        if value is None:
+            return ""
+        if sanitize and isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
+            return "'" + value
+        return value
+
     buf = io.StringIO()
     writer = csv.writer(buf, lineterminator="\r\n")
-    writer.writerow(CSV_COLUMNS)
-    for row in _usage_daily(snapshot):
-        writer.writerow(["" if row[name] is None else row[name] for name in CSV_COLUMNS])
+    writer.writerow(columns)
+    for row in rows:
+        writer.writerow([cell(row[name]) for name in columns])
     return buf.getvalue()

@@ -2,7 +2,7 @@
 
 import hashlib
 import math
-from datetime import datetime, time as datetime_time, timezone
+from datetime import datetime, time as datetime_time, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo
 
@@ -90,17 +90,16 @@ def metric(value=None, status=None, reason=None):
 
 
 def period_bounds(now, period, zone=DISPLAY_ZONE):
-    """(start, end) epochs for one of the four snapshot periods."""
+    """(start, end) epochs for calendar-day windows ending at the current instant."""
     end = now
     local = datetime.fromtimestamp(end, zone)
     if period == "all":
         return None, end
-    if period == "today":
-        return int(datetime.combine(local.date(), datetime_time(), zone).timestamp()), end
-    days = {"7d": 7, "30d": 30}.get(period)
+    days = {"today": 1, "7d": 7, "30d": 30}.get(period)
     if days is None:
         raise SourceError("invalid_period")
-    return end - days * 86400, end
+    start_date = local.date() - timedelta(days=days - 1)
+    return int(datetime.combine(start_date, datetime_time(), zone).timestamp()), end
 
 
 def source(source_id, scope, now, status="available", reason=None):

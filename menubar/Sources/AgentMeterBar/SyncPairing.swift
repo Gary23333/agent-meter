@@ -102,6 +102,7 @@ struct PairingInvitation {
 /// The first device's state after it looks at the slot.
 enum PairingFinish: Equatable {
     case waiting(expiresAt: Date)
+    case needsApproval(sas: String)
     case sealed(sas: String)
 }
 
@@ -383,24 +384,29 @@ struct PairingInitiator {
                                  masterKey: masterKey, privateKey: privateKey)
     }
 
-    /// A single poll. The UI calls this until it returns `.sealed`.
+    /// Reading the slot exposes the verification code without releasing the key.
     func poll(_ invitation: PairingInvitation) async throws -> PairingFinish {
-        let state = try await transport.slotState(slotID: invitation.slot.slotID,
-                                                  token: token)
-        guard let publicKeyB = state.publicKeyB else {
-            return .waiting(expiresAt: state.expiresAt)
+        let state = try await transport.slotState(slotID: invitation.slot.slotID, token: token)
+        guard let publicKey = state.publicKeyB else { return .waiting(expiresAt: state.expiresAt) }
+        let shared = try PairingCrypto.sharedSecret(privateKey: invitation.privateKey, peerPublicKey: publicKey)
+        let sas = PairingCrypto.sas(shared, slotID: invitation.slot.slotID)
+        return state.ciphertext == nil ? .needsApproval(sas: sas) : .sealed(sas: sas)
+    }
+
+    /// Re-read the peer before sealing so approval is bound to the displayed code.
+    func approve(_ invitation: PairingInvitation, matching code: String) async throws {
+        let state = try await transport.slotState(slotID: invitation.slot.slotID, token: token)
+        guard let publicKey = state.publicKeyB else { throw PairingError.invalidResponse }
+        let slotID = invitation.slot.slotID
+        let shared = try PairingCrypto.sharedSecret(privateKey: invitation.privateKey, peerPublicKey: publicKey)
+        guard PairingCode.normalize(code) == PairingCrypto.sas(shared, slotID: slotID) else {
+            throw PairingError.cryptoFailed
         }
-        let shared = try PairingCrypto.sharedSecret(privateKey: invitation.privateKey,
-                                                    peerPublicKey: publicKeyB)
-        let wrap = PairingCrypto.wrapKey(shared, slotID: invitation.slot.slotID)
-        if state.ciphertext == nil {
-            let ciphertext = try PairingCrypto.seal(spaceID: invitation.spaceID,
-                                                    masterKey: invitation.masterKey,
-                                                    using: wrap)
-            try await transport.seal(slotID: invitation.slot.slotID, token: token,
-                                     ciphertext: ciphertext)
-        }
-        return .sealed(sas: PairingCrypto.sas(shared, slotID: invitation.slot.slotID))
+        guard state.ciphertext == nil else { return }
+        let wrap = PairingCrypto.wrapKey(shared, slotID: slotID)
+        let ciphertext = try PairingCrypto.seal(spaceID: invitation.spaceID, masterKey: invitation.masterKey, using: wrap)
+        try Task.checkCancellation()
+        try await transport.seal(slotID: slotID, token: token, ciphertext: ciphertext)
     }
 }
 
@@ -429,6 +435,8 @@ struct PairingJoiner {
                              privateKey: privateKey, lookup: lookup, shared: shared)
     }
 
+    var verificationCode: String { PairingCrypto.sas(shared, slotID: lookup.slotID) }
+
     /// A single poll. The UI calls this until it returns `.joined`.
     func poll() async throws -> PairingReceive {
         let state = try await transport.sealedState(slotID: lookup.slotID,
@@ -440,6 +448,6 @@ struct PairingJoiner {
         let opened = try PairingCrypto.open(ciphertext, using: wrap)
         guard opened.spaceID == lookup.spaceID else { throw PairingError.cryptoFailed }
         return .joined(spaceID: opened.spaceID, masterKey: opened.masterKey,
-                       sas: PairingCrypto.sas(shared, slotID: lookup.slotID))
+                       sas: verificationCode)
     }
 }

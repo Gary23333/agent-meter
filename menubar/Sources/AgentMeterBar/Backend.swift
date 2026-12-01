@@ -141,7 +141,9 @@ struct BackendClient {
     /// Project attribution / calendar comparison / collection status are all
     /// projections of the backend's cached snapshot, never a new collection.
     func getProjects() async throws -> JSON { try await projection("v1/projects", timeout: 90) }
-    func getPeriods(kind: String) async throws -> JSON { try await projection("v1/periods/" + kind, timeout: 30) }
+    func getPeriods(kind: String, scope: UsageScope = .local) async throws -> JSON {
+        try await projection("v1/periods/" + scope.routePrefix + kind, timeout: 30)
+    }
     func getStatus() async throws -> JSON { try await projection("v1/status", timeout: 15) }
 
     private func projection(_ path: String, timeout: TimeInterval) async throws -> JSON {
@@ -235,10 +237,9 @@ struct BackendClient {
         return json
     }
 
-    /// Local history export: raw quantities only, projected from the cached
-    /// snapshot; the backend never collects for it.
-    func exportHistory(format: String) async throws -> Data {
-        let r = try request("v1/export/" + format, timeout: 30)
+    /// History export is derived from cached data, including sync rows on request.
+    func exportHistory(format: String, scope: UsageScope = .local) async throws -> Data {
+        let r = try request("v1/export/" + scope.routePrefix + format, timeout: 30)
         let (data, resp) = try await Self.session.data(for: r)
         guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else { throw BackendError.invalidResponse }
         return data
@@ -357,6 +358,15 @@ struct BackendClient {
         try await syncPost("v1/sync/forget", ["device": device])
     }
 
+    func reconcileSync(localDevice: String, manifest: [SyncDeviceManifest], imported: Set<String>) async throws {
+        let devices: [[String: Any]] = manifest.map { entry in
+            var device: [String: Any] = ["device": entry.deviceID]
+            if imported.contains(entry.deviceID) { device["uploaded_at"] = entry.updatedAt.timeIntervalSince1970 }
+            return device
+        }
+        try await syncPost("v1/sync/reconcile", ["local_device": localDevice, "devices": devices])
+    }
+
     private func syncPost(_ path: String, _ body: [String: Any]) async throws {
         var r = try request(path, method: "POST", timeout: 20)
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -415,6 +425,12 @@ struct BackendClient {
         r.httpBody = try JSONSerialization.data(withJSONObject: preferences)
         let (_, resp) = try await Self.session.data(for: r)
         guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else { throw BackendError.invalidResponse }
+    }
+
+    /// Render last-known data while startup credentials and the fresh snapshot load.
+    /// Older backends and first launches may return 404 for this projection.
+    func cachedSnapshot() async throws -> Snapshot {
+        Snapshot(try await projection("v1/snapshot/cached", timeout: 4))
     }
 
     func snapshot(force: Bool) async throws -> Snapshot {

@@ -9,6 +9,7 @@ struct ReportView: View {
     private var theme: PanelTheme { store.theme }
     /// 与「消耗」页共用同一个时间段筛选。
     @AppStorage("usagePeriod") private var periodRaw = Period.today.rawValue
+    @AppStorage("reportUsageScope") private var scope: UsageScope = .allDevices
 
     @AppStorage("reportStyle") private var style: PanelTheme = .aurora
     @State private var toast: String?
@@ -21,6 +22,12 @@ struct ReportView: View {
 
     private var period: Period { Period(rawValue: periodRaw) ?? .today }
     private var remoteUsage: JSON? { store.syncHistory?["usage"] }
+    private var comparisonScope: UsageScope {
+        guard scope == .allDevices, let snapshot = store.snapshot,
+              LocalUsage.remoteForSnapshot(remoteUsage, snapshot: snapshot, period: period)?.isNull == false
+        else { return .local }
+        return .allDevices
+    }
 
     /// 桌宠开着（悬浮窗或面板舞台）才有照片可拍。
     private var petAvailable: Bool {
@@ -40,7 +47,18 @@ struct ReportView: View {
     }
 
     private func rebuildReport() {
-        data = store.snapshot.flatMap { ReportData.build(snapshot: $0, remote: remoteUsage, period: period, now: Date()) }
+        data = store.snapshot.flatMap {
+            ReportData.build(snapshot: $0, remote: remoteUsage, period: period, scope: scope, now: Date())
+        }
+    }
+
+    private func loadComparisons(force: Bool = false) {
+        let scope = comparisonScope
+        Task {
+            async let week: Void = store.loadReport(kind: "week", scope: scope, force: force)
+            async let month: Void = store.loadReport(kind: "month", scope: scope, force: force)
+            _ = await (week, month)
+        }
     }
 
     private static let fileDay: DateFormatter = {
@@ -77,13 +95,21 @@ struct ReportView: View {
         .themedRoot(store.theme)
         .onChange(of: store.snapshot?.identity, initial: true) {
             rebuildReport()
-            Task {
-                await store.loadReport(kind: "week")
-                await store.loadReport(kind: "month")
-            }
+            if store.snapshot != nil { loadComparisons(force: true) }
         }
-        .onChange(of: periodRaw) { rebuildReport() }
-        .onChange(of: remoteUsage) { rebuildReport() }
+        .onChange(of: periodRaw) {
+            rebuildReport()
+            loadComparisons()
+        }
+        .onChange(of: scope) {
+            rebuildReport()
+            loadComparisons()
+        }
+        .onChange(of: remoteUsage) {
+            guard scope == .allDevices else { return }
+            rebuildReport()
+            loadComparisons(force: true)
+        }
         .onChange(of: options) { options.save() }
         .onChange(of: options.pet, initial: true) { refreshPetPhoto() }
         .onChange(of: petAvailable) { refreshPetPhoto() }
@@ -133,6 +159,10 @@ struct ReportView: View {
                     PillTabs(items: PanelTheme.allCases, title: { $0.label },
                              selection: $style, small: true)
                         .frame(width: 300)
+                }
+                control("统计范围") {
+                    PillTabs(items: UsageScope.allCases, title: { $0.label }, selection: $scope, small: true)
+                        .frame(width: 156)
                 }
                 Spacer()
                 Text("竖版 · PNG 2× 输出")
@@ -241,11 +271,11 @@ struct ReportView: View {
     /// 自然周/月对照：与 Windows「用量报告」同口径，只比已结束自然日。
     @ViewBuilder
     private func calendarComparisonCard() -> some View {
-        let week = store.weekReport
-        let month = store.monthReport
+        let week = store.periodReport(kind: "week", scope: comparisonScope)
+        let month = store.periodReport(kind: "month", scope: comparisonScope)
         if week != nil || month != nil {
             Card(tint: Color(red: 0.36, green: 0.52, blue: 1)) {
-                Text("自然周期对照").font(.system(size: 12, weight: .semibold))
+                Text("自然周期对照 · \(comparisonScope.label)").font(.system(size: 12, weight: .semibold))
                 Text("只比较已经结束的自然日；今天尚未结束，不计入。")
                     .font(.system(size: 11)).themeForeground(.secondary)
                 comparisonRow("本周", week)
@@ -362,7 +392,10 @@ struct ReportView: View {
                 Text(data.sourceNote).font(.system(size: 10)).themeForeground(.tertiary).lineLimit(1)
             }
             Spacer()
-            Button("导出历史…") { exportHistory() }
+            Menu("导出历史…") {
+                Button("本机历史（CSV / JSON）") { exportHistory(scope: .local) }
+                Button("全部设备历史（CSV / JSON）") { exportHistory(scope: .allDevices) }
+            }
             Button("保存 PNG…") { save() }
                 .disabled(data == nil)
             Button("复制图片") { copy() }
@@ -371,19 +404,20 @@ struct ReportView: View {
         }
     }
 
-    /// 原始量导出（CSV/JSON），与分享卡无关：后端只投影缓存快照，不触发采集。
-    private func exportHistory() {
+    /// 原始量导出（CSV/JSON），由缓存的本机历史和所选设备范围生成。
+    private func exportHistory(scope: UsageScope) {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json, .commaSeparatedText]
         panel.canCreateDirectories = true
-        panel.title = "导出本机历史（原始量，不含金额与凭据）"
-        panel.nameFieldStringValue = "AgentMeter-历史-\(Self.fileDay.string(from: Date())).json"
+        panel.title = "导出\(scope.label)历史（原始量）"
+        let stem = scope == .local ? "历史" : "全部设备历史"
+        panel.nameFieldStringValue = "AgentMeter-\(stem)-\(Self.fileDay.string(from: Date())).json"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let csv = url.pathExtension.lowercased() == "csv"
         Task { @MainActor in
             guard let client = store.backendClient else { show("后端未连接"); return }
             do {
-                let data = try await client.exportHistory(format: csv ? "csv" : "json")
+                let data = try await client.exportHistory(format: csv ? "csv" : "json", scope: scope)
                 try data.write(to: url)
                 show("已导出 \(url.lastPathComponent)")
             } catch {

@@ -9,6 +9,8 @@ import XCTest
 private final class FakeTransport: SyncTransport {
     var blobs: [String: Data] = [:]
     var putTokens: [String] = []
+    var revoked = Set<String>()
+    var supportsDeviceRevocation = true
 
     func manifest(spaceID: String, token: String) async throws -> [SyncDeviceManifest] {
         blobs.keys.sorted().map { device in
@@ -18,6 +20,7 @@ private final class FakeTransport: SyncTransport {
     }
 
     func put(spaceID: String, deviceID: String, token: String, ciphertext: Data) async throws {
+        guard !revoked.contains(deviceID) else { throw SyncError.rejected("device_removed") }
         putTokens.append(token)
         blobs[deviceID] = ciphertext
     }
@@ -30,6 +33,12 @@ private final class FakeTransport: SyncTransport {
     func delete(spaceID: String, deviceID: String, token: String) async throws {
         blobs[deviceID] = nil
     }
+
+    func revoke(spaceID: String, deviceID: String, token: String) async throws {
+        guard supportsDeviceRevocation else { throw SyncError.rejected("device_revoke_unsupported") }
+        revoked.insert(deviceID)
+        blobs[deviceID] = nil
+    }
 }
 
 /// In-memory stand-in for the loopback backend.
@@ -38,6 +47,8 @@ private final class FakeBackend: SyncBackend {
     var imported: [Data] = []
     var importedLocalDevice: String?
     var askedFor: [String] = []
+    var reconciledDevices: [String] = []
+    var reconciledImports: Set<String> = []
 
     func syncPayload(localDevice: String, name: String, appVersion: String,
                      settings: SyncSettings) async throws -> Data {
@@ -48,6 +59,29 @@ private final class FakeBackend: SyncBackend {
     func importSync(localDevice: String, payload: Data) async throws {
         importedLocalDevice = localDevice
         imported.append(payload)
+    }
+
+    func reconcileSync(localDevice: String, manifest: [SyncDeviceManifest], imported: Set<String>) async throws {
+        reconciledDevices = manifest.map(\.deviceID)
+        reconciledImports = imported
+    }
+}
+
+final class SyncDeviceNameTests: XCTestCase {
+    @MainActor
+    func testSavingANameUpdatesTheObservedStoreOnce() async throws {
+        let suite = "SyncDeviceNameTests-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let store = UsageStore.shared
+        let previous = store.syncDeviceName
+        defer {
+            store.setSyncDeviceName(previous, defaults: defaults)
+            defaults.removePersistentDomain(forName: suite)
+        }
+
+        store.setSyncDeviceName("  工作台   Mac  ", defaults: defaults)
+        XCTAssertEqual(store.syncDeviceName, "工作台 Mac")
+        XCTAssertEqual(SyncConfigurationStore.deviceName(in: defaults), "工作台 Mac")
     }
 }
 
@@ -199,6 +233,40 @@ final class SyncRunnerTests: XCTestCase {
         XCTAssertTrue(payloads.isEmpty)
     }
 
+    func testRemovedDeviceCannotUploadAgainWithTheSameIdentifier() async throws {
+        let transport = FakeTransport()
+        let keys = try SyncKeys(masterKey: SyncKeys.randomMasterKey(), spaceID: space)
+        let keep = SyncRunner(transport: transport, keys: keys, deviceID: local)
+        let remove = SyncRunner(transport: transport, keys: keys, deviceID: remote)
+        try await remove.upload(Data("remote".utf8))
+        let removal = try await keep.remove(device: remote)
+        XCTAssertEqual(removal, .revoked)
+        XCTAssertNil(transport.blobs[remote])
+        do {
+            try await remove.upload(Data("remote".utf8))
+            XCTFail("removed device must stay removed")
+        } catch {
+            XCTAssertEqual(error as? SyncError, .rejected("device_removed"))
+        }
+    }
+
+    func testRemovalDeletesOnlyTheBlobOnAnOlderServer() async throws {
+        let transport = FakeTransport()
+        transport.supportsDeviceRevocation = false
+        let keys = try SyncKeys(masterKey: SyncKeys.randomMasterKey(), spaceID: space)
+        let localRunner = SyncRunner(transport: transport, keys: keys, deviceID: local)
+        let remoteRunner = SyncRunner(transport: transport, keys: keys, deviceID: remote)
+        let payload = Data("remote".utf8)
+        try await remoteRunner.upload(payload)
+
+        let removal = try await localRunner.remove(device: remote)
+        XCTAssertEqual(removal, .deletedBlob)
+        XCTAssertNil(transport.blobs[remote])
+
+        try await remoteRunner.upload(payload)
+        XCTAssertNotNil(transport.blobs[remote])
+    }
+
     func testOneUnreadableBlobDoesNotCostTheWholeRound() async throws {
         let transport = FakeTransport()
         let keys = try SyncKeys(masterKey: SyncKeys.randomMasterKey(), spaceID: space)
@@ -214,6 +282,8 @@ final class SyncRunnerTests: XCTestCase {
         let report = try await coordinator.run()
         XCTAssertEqual(report.importedDevices, [local])
         XCTAssertEqual(report.failedDevices, [good])
+        XCTAssertEqual(Set(backend.reconciledDevices), Set([local, self.remote, good]))
+        XCTAssertEqual(backend.reconciledImports, [local])
     }
 
     func testReportCountsLocalAndRemoteQuotaRows() async throws {
@@ -371,9 +441,10 @@ final class SyncServiceIntegrationTests: XCTestCase {
             transport: pairing, code: PairingCode.grouped(invitation.slot.code))
         XCTAssertEqual(joiner.lookup.spaceID, spaceID)
 
-        guard case .sealed(let sasA) = try await initiator.poll(invitation) else {
+        guard case .needsApproval(let sasA) = try await initiator.poll(invitation) else {
             return XCTFail("the first device did not seal the key")
         }
+        try await initiator.approve(invitation, matching: sasA)
         guard case .joined(let joinedSpace, let joinedMaster, let sasB) = try await joiner.poll() else {
             return XCTFail("the joining device did not receive the key")
         }

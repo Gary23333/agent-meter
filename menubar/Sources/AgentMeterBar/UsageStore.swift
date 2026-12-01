@@ -101,6 +101,7 @@ final class UsageStore {
     var lowResourceMode: Bool {
         didSet {
             UserDefaults.standard.set(lowResourceMode, forKey: "lowResourceMode")
+            startSnapshotPoll()
             Task { await pushPreferences(); await fetch(force: true) }
         }
     }
@@ -130,6 +131,8 @@ final class UsageStore {
     }
     /// True while a manual or automatic sync round is in flight.
     var syncRunning = false
+    var syncManaging = false
+    var syncPairingInvalidated = 0
     /// Last sync result or error, shown in the multi-device window.
     var syncMessage: String?
     /// Last successful sync, if any.
@@ -144,8 +147,10 @@ final class UsageStore {
     }
     /// What this Mac is called in the sync space: its computer name until the
     /// user renames it in the sync window.
-    var syncDeviceName: String {
-        didSet { syncDeviceName = SyncConfigurationStore.setDeviceName(syncDeviceName) }
+    private(set) var syncDeviceName: String
+
+    func setSyncDeviceName(_ name: String, defaults: UserDefaults = .standard) {
+        syncDeviceName = SyncConfigurationStore.setDeviceName(name, in: defaults)
     }
 
     @ObservationIgnored private let backend = BackendProcess()
@@ -154,7 +159,11 @@ final class UsageStore {
     @ObservationIgnored private var client: BackendClient?
     @ObservationIgnored private var loops: [Task<Void, Never>] = []
     @ObservationIgnored private var syncTask: Task<Void, Never>?
+    @ObservationIgnored private var snapshotPollTask: Task<Void, Never>?
     @ObservationIgnored private var fetchTask: Task<Void, Never>?
+    @ObservationIgnored private var bootstrapping = false
+    @ObservationIgnored private var fetchInputsRevision = 0
+    @ObservationIgnored private var activeFetchRevision = 0
     @ObservationIgnored private var wakeObserver: NSObjectProtocol?
     /// Ticker change arrows: last distinct value and its change, per item.
     @ObservationIgnored private var tickerBaseline: [String: Double] = [:]
@@ -162,8 +171,7 @@ final class UsageStore {
     /// Website logins in memory, so re-pushing never touches the Keychain.
     @ObservationIgnored private var sessions: [String: [String: String]] = [:]
 
-    /// Matches the backend cache TTL; panel opens reuse the cached snapshot.
-    private let pollInterval: TimeInterval = 300
+    private var pollInterval: TimeInterval { lowResourceMode ? 900 : 300 }
 
     private init() {
         let d = UserDefaults.standard
@@ -190,43 +198,49 @@ final class UsageStore {
     var isBusy: Bool { phase != .idle }
 
     func bootstrap() async {
-        if isPreview { return }
-        guard client == nil else { return }
+        guard !isPreview, client == nil, !bootstrapping else { return }
         guard let project = BackendProcess.projectDirectory() else {
             errorMessage = BackendError.projectNotFound.localizedDescription
             return
         }
         let client = BackendClient(project: project)
         self.client = client
+        bootstrapping = true
         phase = .starting
         do {
             try await ensureBackend(client)
         } catch {
+            bootstrapping = false
+            self.client = nil
             phase = .idle
             errorMessage = error.localizedDescription
             NSLog("AgentMeterBar backend start: %@", String(describing: error))
             return
         }
-        phase = .idle
+        if snapshot == nil, let cached = try? await client.cachedSnapshot() {
+            Fmt.useExchangeRate(cached.raw["exchange_rate"])
+            snapshot = cached
+        }
+        // These reads never collect provider accounts and can populate the UI
+        // while the saved sessions are installed into this backend process.
+        ActivityTracker.shared.start()
+        async let initialSyncHistory: Void = loadSyncHistory()
         await pushPreferences()
-        await fetch(force: false)
-        await loadSyncHistory()
+        await reloadStoredSessions()
+        bootstrapping = false
         startLoops()
+        await fetch(force: false)
+        await initialSyncHistory
+        await loadSyncHistory()
         // A paired device catches up first thing; the interval only decides
         // what happens afterwards.
         Task { await syncOnTimer() }
-        // 会话活动 uses its own lightweight endpoint and cadence.
-        ActivityTracker.shared.start()
         loops.append(Task { [weak self] in
             while !Task.isCancelled {
                 await self?.syncModelCatalog()
                 try? await Task.sleep(for: .seconds(6 * 60 * 60))
             }
         })
-        // Saved website logins load in the background, without any Keychain
-        // prompt: only enabled sources are read non-interactively; slots that
-        // need authorization wait for an explicit user connect action.
-        await reloadStoredSessions()
         await observeDreamina()
         loops.append(Task { [weak self] in
             while !Task.isCancelled {
@@ -261,6 +275,7 @@ final class UsageStore {
         do {
             let result = try await client.syncPrices()
             if result["status"].string == "updated" {
+                fetchInputsRevision += 1
                 await fetch(force: true)
                 try? await client.petEvent(["kind": "prices_synced"])
             }
@@ -282,12 +297,21 @@ final class UsageStore {
                 self?.now = Date()
             }
         })
-        loops.append(Task { [weak self] in
+        startSnapshotPoll()
+    }
+
+    private func startSnapshotPoll() {
+        snapshotPollTask?.cancel()
+        guard wakeObserver != nil else { return }
+        let interval = pollInterval
+        snapshotPollTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(self?.pollInterval ?? 300))
+                do { try await Task.sleep(for: .seconds(interval)) }
+                catch { return }
+                guard !Task.isCancelled else { return }
                 await self?.fetch(force: false)
             }
-        })
+        }
     }
 
     // MARK: - Cloud sync
@@ -308,7 +332,7 @@ final class UsageStore {
     /// same guard, so an auto round never overlaps a button press.
     @discardableResult
     func syncNow(automatic: Bool = false) async -> SyncReport? {
-        guard !syncRunning else { return nil }
+        guard !syncRunning, !syncManaging else { return nil }
         guard let config = SyncConfigurationStore.load() else {
             if !automatic { syncMessage = "尚未加入同步空间，请先完成配对。" }
             return nil
@@ -317,6 +341,8 @@ final class UsageStore {
             if !automatic { syncMessage = "本机后端尚未就绪，请稍后再试。" }
             return nil
         }
+        syncRunning = true
+        defer { syncRunning = false }
         // A click can land in the second before the bundled backend binds
         // 127.0.0.1:8769 (launch, or any restart). Wait for that bootstrap
         // instead of surfacing "无法连接本机后端" from a healthy app.
@@ -336,9 +362,7 @@ final class UsageStore {
             return nil
         }
 
-        syncRunning = true
         if !automatic { syncMessage = "正在同步…" }
-        defer { syncRunning = false }
 
         do {
             let transport = try SyncService(baseURL: url)
@@ -370,7 +394,13 @@ final class UsageStore {
             syncMessage = Self.summary(for: report)
             await loadSyncHistory()
             return report
+        } catch SyncError.rejected("device_removed") {
+            let cleared = await clearLocalSync()
+            syncMessage = cleared ? "这台设备已从同步空间移除，请重新配对。"
+                : "这台设备已被移除，本机清理未完成，请退出同步空间后重试。"
+            return nil
         } catch {
+            if Task.isCancelled { return nil }
             syncMessage = (automatic ? "自动同步失败：" : "") + Self.message(for: error)
             NSLog("AgentMeterBar sync: %@", String(describing: error))
             return nil
@@ -430,53 +460,77 @@ final class UsageStore {
     /// the service, every other device is forgotten here, and the key is
     /// dropped. What cannot be removed is said out loud, never assumed.
     func unpair() async {
-        syncTask?.cancel()
-        syncTask = nil
-        var note = "已退出同步空间：本机上传的数据已从服务端删除，其他设备的数据已从本机清除。"
-        if let client { try? await client.resetSync() }
+        guard !syncRunning, !syncManaging else { return }
+        syncManaging = true
+        defer { syncManaging = false }
+        var removedFromServer = true
         if let config = SyncConfigurationStore.load() {
-            var left = false
-            if let url = URL(string: config.baseURL) {
-                do {
-                    let transport = try SyncService(baseURL: url)
-                    let keys = try SyncKeys(masterKey: config.masterKey, spaceID: config.spaceID)
-                    try await SyncRunner(transport: transport, keys: keys, deviceID: config.deviceID).leave()
-                    left = true
-                } catch {
-                    NSLog("AgentMeterBar sync leave: %@", String(describing: error))
-                }
-            }
-            if !left {
-                note = "已退出同步空间，其他设备的数据已从本机清除；但连不上同步服务，服务端上本机的数据没有删除。重新配对后可以在设备列表里移除它。"
+            do {
+                guard let url = URL(string: config.baseURL) else { throw SyncError.notConfigured }
+                let transport = try SyncService(baseURL: url)
+                let keys = try SyncKeys(masterKey: config.masterKey, spaceID: config.spaceID)
+                try await SyncRunner(transport: transport, keys: keys, deviceID: config.deviceID).leave()
+            } catch {
+                removedFromServer = false
+                NSLog("AgentMeterBar sync leave: %@", String(describing: error))
             }
         }
-        SyncConfigurationStore.clear()
+        let cleared = await clearLocalSync()
+        if !cleared {
+            syncMessage = "本机同步配置或缓存清理未完成，请重试。"
+        } else if !removedFromServer {
+            syncMessage = "本机已退出同步空间，服务端记录未删除。可在另一台已配对的设备上移除本机记录。"
+        } else {
+            syncMessage = "本机已退出同步空间。"
+        }
+    }
+
+    private func clearLocalSync() async -> Bool {
+        var cacheCleared = true
+        if let client {
+            do { try await client.resetSync() }
+            catch { cacheCleared = false }
+        }
+        syncTask?.cancel()
+        syncTask = nil
+        let keyCleared = SyncConfigurationStore.clear()
         SyncPreferenceSync.reset()
         syncHistory = nil
         lastSyncAt = nil
-        syncMessage = note
+        syncPairingInvalidated &+= 1
+        return cacheCleared && keyCleared
     }
 
-    /// Takes another device out of the space: its blob is deleted from the
-    /// service and what it sent is forgotten here.
     func forgetSyncDevice(_ device: String) async {
-        guard let config = SyncConfigurationStore.load(), device != config.deviceID else { return }
-        let name = syncHistory?["devices"].array.first { $0["device"].string == device }?["name"].string ?? ""
-        let shown = SyncConfigurationStore.label(name: name, device: device)
+        guard !syncRunning, !syncManaging, let config = SyncConfigurationStore.load(),
+              device != config.deviceID, let client else { return }
         guard let url = URL(string: config.baseURL) else {
             syncMessage = "同步服务地址无效。"
             return
         }
+        syncManaging = true
+        defer { syncManaging = false }
+        let name = syncHistory?["devices"].array.first { $0["device"].string == device }?["name"].string ?? ""
+        let shown = SyncConfigurationStore.label(name: name, device: device)
+        let removal: SyncDeviceRemoval
         do {
             let transport = try SyncService(baseURL: url)
             let keys = try SyncKeys(masterKey: config.masterKey, spaceID: config.spaceID)
-            try await SyncRunner(transport: transport, keys: keys, deviceID: config.deviceID).remove(device: device)
-            if let client { try await client.forgetSyncDevice(device) }
-            await loadSyncHistory()
-            syncMessage = "已移除「\(shown)」：它上传的数据已从服务端和本机删除。"
+            removal = try await SyncRunner(transport: transport, keys: keys, deviceID: config.deviceID).remove(device: device)
         } catch {
             syncMessage = "移除设备失败：" + Self.message(for: error)
-            NSLog("AgentMeterBar sync forget %@: %@", device, String(describing: error))
+            return
+        }
+        do {
+            try await client.forgetSyncDevice(device)
+            await loadSyncHistory()
+            syncMessage = removal == .revoked
+                ? "已移除「\(shown)」。"
+                : "已清除「\(shown)」的同步记录。服务器升级后可阻止这台设备再次上传。"
+        } catch {
+            syncMessage = removal == .revoked
+                ? "「\(shown)」已从服务端移除，本机缓存将在下次同步时清理。"
+                : "「\(shown)」的远端记录已清除，本机缓存将在下次同步时清理。旧版服务器仍允许再次上传。"
         }
     }
 
@@ -504,11 +558,15 @@ final class UsageStore {
     /// Read the local + remote projection. The account view uses this to
     /// display quota observations that came from another device.
     func loadSyncHistory() async {
-        guard let client, SyncConfigurationStore.load() != nil else {
+        guard let client, let config = SyncConfigurationStore.load() else {
             syncHistory = nil
             return
         }
-        do { syncHistory = try await client.syncHistory() }
+        do {
+            let history = try await client.syncHistory()
+            guard !Task.isCancelled, SyncConfigurationStore.load() == config else { return }
+            syncHistory = history
+        }
         catch { NSLog("AgentMeterBar sync history: %@", String(describing: error)) }
     }
 
@@ -552,14 +610,13 @@ final class UsageStore {
     func panelOpened() {
         now = Date()
         if isPreview { return }
-        if let last = lastFetched, now.timeIntervalSince(last) < 120 { return }
+        if let last = lastFetched, now.timeIntervalSince(last) < (lowResourceMode ? 360 : 120) { return }
         if client == nil { Task { await bootstrap() } } else { Task { await fetch(force: false) } }
     }
 
     func refresh() {
         Task {
-            if client == nil || snapshot == nil && errorMessage != nil {
-                client = nil
+            if client == nil {
                 errorMessage = nil
                 await bootstrap()
             } else {
@@ -572,9 +629,21 @@ final class UsageStore {
     }
 
     func fetch(force: Bool) async {
-        guard let client, fetchTask == nil else { return }
+        guard !bootstrapping, let client else { return }
+        if let running = fetchTask {
+            let needsNewInputs = activeFetchRevision != fetchInputsRevision
+            await running.value
+            if needsNewInputs { await fetch(force: force) }
+            return
+        }
+        activeFetchRevision = fetchInputsRevision
         phase = force ? .refreshing : (snapshot == nil ? .loading : .refreshing)
         let task = Task { @MainActor in
+            defer {
+                now = Date()
+                phase = .idle
+                fetchTask = nil
+            }
             do {
                 var result: Snapshot
                 do { result = try await client.snapshot(force: force) }
@@ -584,6 +653,7 @@ final class UsageStore {
                     try await ensureBackend(client)
                     await pushPreferences()
                     await pushSessions()
+                    activeFetchRevision = fetchInputsRevision
                     result = try await client.snapshot(force: force)
                 }
                 Fmt.useExchangeRate(result.raw["exchange_rate"])
@@ -606,12 +676,9 @@ final class UsageStore {
                 errorMessage = error.localizedDescription
                 NSLog("AgentMeterBar fetch: %@", String(describing: error))
             }
-            now = Date()
-            phase = .idle
         }
         fetchTask = task
         await task.value
-        fetchTask = nil
     }
 
     /// Budget follows the snapshot cadence. The backend reuses its current
@@ -640,7 +707,11 @@ final class UsageStore {
     var projects: ProjectsFeed?
     var weekReport: PeriodReport?
     var monthReport: PeriodReport?
+    private var allDeviceWeekReport: PeriodReport?
+    private var allDeviceMonthReport: PeriodReport?
     var statusFeed: StatusFeed?
+    private(set) var statusError: String?
+    private(set) var isStatusLoading = false
     @ObservationIgnored private var projectsAt = Date.distantPast
     @ObservationIgnored private var reportAt: [String: Date] = [:]
     @ObservationIgnored private var statusAt = Date.distantPast
@@ -653,23 +724,56 @@ final class UsageStore {
         catch { NSLog("AgentMeterBar projects fetch: %@", String(describing: error)) }
     }
 
-    func loadReport(kind: String, force: Bool = false) async {
+    func periodReport(kind: String, scope: UsageScope) -> PeriodReport? {
+        switch (scope, kind) {
+        case (.local, "week"): return weekReport
+        case (.local, "month"): return monthReport
+        case (.allDevices, "week"): return allDeviceWeekReport
+        case (.allDevices, "month"): return allDeviceMonthReport
+        default: return nil
+        }
+    }
+
+    func loadReport(kind: String, scope: UsageScope = .local, force: Bool = false) async {
         guard let client else { return }
-        let last = reportAt[kind] ?? .distantPast
+        let key = scope.rawValue + "/" + kind
+        let last = reportAt[key] ?? .distantPast
         if !force && Date().timeIntervalSince(last) < 60 { return }
-        reportAt[kind] = Date()
+        let requestedAt = Date()
+        reportAt[key] = requestedAt
         do {
-            let report = PeriodReport(try await client.getPeriods(kind: kind))
-            if kind == "week" { weekReport = report } else { monthReport = report }
-        } catch { NSLog("AgentMeterBar periods fetch: %@", String(describing: error)) }
+            let report = PeriodReport(try await client.getPeriods(kind: kind, scope: scope))
+            guard reportAt[key] == requestedAt else { return }
+            switch (scope, kind) {
+            case (.local, "week"): weekReport = report
+            case (.local, "month"): monthReport = report
+            case (.allDevices, "week"): allDeviceWeekReport = report
+            case (.allDevices, "month"): allDeviceMonthReport = report
+            default: break
+            }
+        } catch {
+            if reportAt[key] == requestedAt { reportAt.removeValue(forKey: key) }
+            NSLog("AgentMeterBar periods fetch: %@", String(describing: error))
+        }
     }
 
     func loadStatus(force: Bool = false) async {
-        guard let client else { return }
+        guard !isStatusLoading else { return }
+        guard let client else {
+            statusError = BackendError.unreachable.localizedDescription
+            return
+        }
         if !force && Date().timeIntervalSince(statusAt) < 30 { return }
-        statusAt = Date()
-        do { statusFeed = StatusFeed(try await client.getStatus()) }
-        catch { NSLog("AgentMeterBar status fetch: %@", String(describing: error)) }
+        isStatusLoading = true
+        defer { isStatusLoading = false }
+        do {
+            statusFeed = StatusFeed(try await client.getStatus())
+            statusAt = Date()
+            statusError = nil
+        } catch {
+            statusError = error.localizedDescription
+            NSLog("AgentMeterBar status fetch: %@", String(describing: error))
+        }
     }
 
     private func refreshDisplaySnapshot() {
@@ -717,8 +821,11 @@ final class UsageStore {
         var off: [String] = []
         if !claudeEnabled { off.append("claude") }
         if !forecastEnabled { off.append("reset_forecast") }
-        do { try await client.putPreferences(disabled: off, lowResource: lowResourceMode,
-                                             skipLedgers: skipLedgersLowResource) }
+        do {
+            try await client.putPreferences(disabled: off, lowResource: lowResourceMode,
+                                            skipLedgers: skipLedgersLowResource)
+            fetchInputsRevision += 1
+        }
         catch { NSLog("AgentMeterBar preferences push: %@", String(describing: error)) }
     }
 
@@ -773,6 +880,7 @@ final class UsageStore {
         guard let observations = result else { return }   // another run is in progress
         do {
             try await client.putObservations(observations)
+            fetchInputsRevision += 1
             await fetch(force: false)
         } catch {
             NSLog("AgentMeterBar observation push: %@", String(describing: error))
@@ -787,7 +895,6 @@ final class UsageStore {
         guard !stored.isEmpty else { return }
         sessions.merge(stored) { _, new in new }
         await pushSessions()
-        await fetch(force: true)
     }
 
     func cacheSession(_ id: String, _ session: [String: String]?) {
@@ -796,7 +903,10 @@ final class UsageStore {
 
     private func pushSessions() async {
         guard let client else { return }
-        do { try await client.putSessions(sessions) }
+        do {
+            try await client.putSessions(sessions)
+            fetchInputsRevision += 1
+        }
         catch { NSLog("AgentMeterBar session push: %@", String(describing: error)) }
     }
 
@@ -821,6 +931,7 @@ final class UsageStore {
     func shutdown() {
         loops.forEach { $0.cancel() }
         syncTask?.cancel()
+        snapshotPollTask?.cancel()
         if let wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
             self.wakeObserver = nil

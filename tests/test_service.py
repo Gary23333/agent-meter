@@ -44,6 +44,87 @@ class ServiceTests(unittest.TestCase):
         for t in threads:t.join()
         self.assertEqual(self.calls,1)
 
+    def test_slow_collection_keeps_its_full_cache_lifetime_after_completion(self):
+        def slow(config,now):
+            self.calls+=1
+            self.now+=125
+            return sample(now)
+        service=self.service(slow)
+        fresh=service.get()
+        cached=service.get()
+        self.assertEqual(self.calls,1)
+        self.assertEqual(cached['collected_at'],fresh['collected_at'])
+        self.assertTrue(cached['served_from_cache'])
+        self.now+=120
+        self.assertFalse(service.get()['served_from_cache'])
+        self.assertEqual(self.calls,2)
+
+    def test_overlapping_forced_refreshes_share_one_collection(self):
+        collecting=threading.Event()
+        queued=threading.Event()
+        release=threading.Event()
+        real_lock=threading.Lock()
+
+        class TrackedCollectionLock:
+            def __enter__(self):
+                if collecting.is_set():queued.set()
+                real_lock.acquire()
+
+            def __exit__(self,*args):
+                real_lock.release()
+
+        def slow(config,now):
+            self.calls+=1
+            collecting.set()
+            release.wait(3)
+            return sample(now)
+
+        service=self.service(slow)
+        service.collect_lock=TrackedCollectionLock()
+        responses=[]
+        threads=[threading.Thread(target=lambda:responses.append(service.get(force=True))) for _ in range(2)]
+        threads[0].start()
+        try:
+            self.assertTrue(collecting.wait(3))
+            threads[1].start()
+            self.assertTrue(queued.wait(3))
+        finally:
+            release.set()
+            for thread in threads:
+                if thread.ident is not None:thread.join(3)
+        self.assertEqual(self.calls,1)
+        self.assertCountEqual([response['served_from_cache'] for response in responses],[False,True])
+        self.assertFalse(service.get(force=True)['served_from_cache'])
+        self.assertEqual(self.calls,2)
+
+    def test_persisted_snapshot_is_display_only(self):
+        payload=sample()
+        payload['rewards']={'accounts':[{'id':'old-reward'}]}
+        path=Path(self.tmp.name)/'snapshot.json'
+        path.write_text(json.dumps(payload),encoding='utf-8')
+        service=self.service()
+        offline=SnapshotService({'runtime_dir':self.tmp.name,'local_only':True})
+        self.assertIsNone(offline.snapshot_for_display())
+        display=service.snapshot_for_display()
+        self.assertTrue(display['served_from_cache'])
+        self.assertTrue(display['restored_from_disk'])
+        self.assertEqual(display['sources'][0]['status'],'stale')
+        self.assertEqual(display['sources'][0]['metrics']['quota']['value'][0]['remaining_percent'],90)
+        self.assertNotIn('rewards',display)
+        self.assertIsNone(service.peek())
+        self.assertEqual(self.calls,0)
+        self.assertEqual(service.get()['sources'][0]['status'],'available')
+        self.assertNotIn('restored_from_disk',service.snapshot_for_display())
+        self.assertEqual(self.calls,1)
+
+    def test_broken_or_incompatible_persisted_snapshot_is_ignored(self):
+        path=Path(self.tmp.name)/'snapshot.json'
+        for value in ('broken JSON',json.dumps({**sample(),'schema_version':-1}),
+                      json.dumps({**sample(),'collected_at':{}})):
+            with self.subTest(value=value[:14]):
+                path.write_text(value,encoding='utf-8')
+                self.assertIsNone(self.service().snapshot_for_display())
+
     def test_config_setters_do_not_wait_for_a_slow_collection(self):
         release=threading.Event()
         def slow(config,now):
@@ -200,6 +281,28 @@ class HTTPTests(unittest.TestCase):
     def test_no_auth_denied(self):
         with self.assertRaises(urllib.error.HTTPError) as ctx:self.request('/v1/snapshot',False)
         self.assertEqual(ctx.exception.code,401)
+
+    def test_cached_snapshot_and_diagnostic_routes_do_not_refresh(self):
+        def boom(config,now):raise AssertionError('read-only projection must not collect')
+        self.service.collect_fn=boom
+        with self.assertRaises(urllib.error.HTTPError) as ctx:self.request('/v1/snapshot/cached')
+        self.assertEqual(ctx.exception.code,404)
+        ctx.exception.close()
+        for path in ('/v1/status','/v1/periods/week','/v1/periods/month','/v1/sync/history'):
+            with self.subTest(path=path), self.request(path) as response:
+                self.assertEqual(response.status,200)
+                self.assertIsInstance(json.load(response),dict)
+        self.assertIsNone(self.service.peek())
+
+    def test_cached_snapshot_returns_the_latest_measurement_without_refresh(self):
+        self.service.get()
+        with self.service.lock:self.service.last_refresh=None
+        def boom(config,now):raise AssertionError('cached snapshot must not collect')
+        self.service.collect_fn=boom
+        with self.request('/v1/snapshot/cached') as response:
+            data=json.load(response)
+            self.assertTrue(data['served_from_cache'])
+            self.assertEqual(data['sources'][0]['metrics']['quota']['value'][0]['remaining_percent'],90)
 
     def test_origin_and_rebinding_denied(self):
         for headers in [{'Origin':'https://example.com'},{'Host':'attacker.invalid'}]:
