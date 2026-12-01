@@ -1,0 +1,31 @@
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+:8080 {
+	root * /srv
+
+	@feed path /joycinebox/appcast.xml /agentmeter/appcast.xml
+	handle @feed {
+		header Cache-Control "no-store"
+		header Content-Type "application/rss+xml; charset=utf-8"
+		file_server
+	}
+
+	@joycinebox path_regexp joycinebox ^/joycinebox/JoyCineBox-[0-9]+[.][0-9]+[.][0-9]+([.]zip|-from-[0-9]+[.][0-9]+[.][0-9]+[.]delta)$
+	@agentmeter path_regexp agentmeter ^/agentmeter/AgentMeter-[0-9]+[.][0-9]+[.][0-9]+([.]zip|-from-[0-9]+[.][0-9]+[.][0-9]+[.]delta)$
+	handle @joycinebox {
+		header Cache-Control "public, max-age=86400, immutable"
+		file_server
+	}
+	handle @agentmeter {
+		header Cache-Control "public, max-age=86400, immutable"
+		file_server
+	}
+
+	handle {
+		respond 404
+	}
+}

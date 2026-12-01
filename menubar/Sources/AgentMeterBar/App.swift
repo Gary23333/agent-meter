@@ -51,6 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         MainActor.assumeIsolated {
+            AppUpdater.shared.start()
             StatusBarController.shared.install(store: UsageStore.shared)
             Notifier.shared.setup()
             PetController.shared.start()

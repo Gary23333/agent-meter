@@ -185,9 +185,12 @@ private struct PeriodSummary: View {
     /// API-equivalent estimate is deliberately separate from the token cost
     /// card above.
     @ViewBuilder private var imageCard: some View {
-        if let use = imageUse {
+        if let use = LocalUsage.imageUsage(snapshot: snapshot, remote: remoteUsage, period: period), use.images > 0 {
             let tint = theme.tint(Catalog.brand("codex").tint)
-            let quality = use.quality ?? "high"
+            let points = use.localDailyBuckets.compactMap { bucket -> (day: Date, images: Double)? in
+                guard let day = Fmt.parseDay(bucket["date"].string), let count = bucket["images"].double, count > 0 else { return nil }
+                return (day, count)
+            }.sorted { $0.day < $1.day }.suffix(30)
             Card(tint: Catalog.brand("codex").tint) {
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 8) {
@@ -196,29 +199,27 @@ private struct PeriodSummary: View {
                         Text("Codex 内置 image_gen").font(theme.font(10)).themeForeground(.tertiary)
                     }
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text("\(use.images) 张").font(theme.number(27)).monospacedDigit()
+                        Text(Fmt.grouped(use.images) + " 张").font(theme.number(27)).monospacedDigit()
                             .themeForeground()
                             .contentTransition(.numericText())
-                        if let cost = use.cost {
-                            Text("约 " + Fmt.amount(cost, unit: use.currency))
+                        if !use.costs.isEmpty {
+                            Text("约 " + Fmt.moneyLabel(use.costs))
                                 .font(theme.font(11, weight: .semibold)).foregroundStyle(tint).monospacedDigit()
                         }
                     }
-                    // Other devices' images are counted, but only this Mac's
-                    // are priced here at an assumed quality.
-                    Text("Codex 内置 image_gen · \(quality) 档估算"
-                         + (use.remote > 0 ? " · 含其他设备 \(use.remote) 张" : "")
+                    Text("Codex 内置 image_gen · " + use.estimateBasis
+                         + (use.remoteImages > 0 ? " · 含其他设备 \(Fmt.grouped(use.remoteImages)) 张" : "")
                          + " · 不计入上方 Token 费用")
                         .font(theme.font(11)).themeForeground(.tertiary)
                         .fixedSize(horizontal: false, vertical: true)
-                    if use.partial {
-                        Text(Catalog.reason(use.reason))
+                    if use.localStatus == "partial" {
+                        Text(Catalog.reason(use.localReason))
                             .font(.system(size: 10)).foregroundStyle(.orange)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    if use.points.count >= 2 {
+                    if points.count >= 2 {
                         Chart {
-                            ForEach(use.points, id: \.day) { p in
+                            ForEach(points, id: \.day) { p in
                                 BarMark(x: .value("日期", p.day), y: .value("张数", p.images), width: .fixed(8))
                                     .foregroundStyle(tint.gradient)
                                     .cornerRadius(2)
@@ -232,59 +233,6 @@ private struct PeriodSummary: View {
                 }
             }
         }
-    }
-
-    private struct ImageUse {
-        var images = 0
-        /// The estimate, in `currency`, for what this Mac generated.
-        var cost: Double?
-        var currency: String?
-        var quality: String?
-        var partial = false
-        var reason: String?
-        var points: [(day: Date, images: Double)] = []
-        /// How many of `images` were made on another device.
-        var remote = 0
-    }
-
-    /// This Mac's own metric first, then the counts the other devices sent
-    /// (the backend already priced those in this table's currency).
-    private var imageUse: ImageUse? {
-        var use = ImageUse()
-        if let source = snapshot.sources.first(where: { $0.id == "codex" }),
-           let metric = source.metric("image_generation") {
-            let value = metric.value["periods"][period.rawValue]
-            if let images = value["images"].double, images > 0 {
-                use.images += Int(images)
-                use.cost = value["estimated_cost"].double
-                use.currency = metric.value["currency"].string
-                use.quality = metric.value["quality_assumption"].string
-                use.partial = metric.status == "partial"
-                use.reason = metric.reason
-                use.points = metric.value["daily_buckets"].array
-                    .compactMap { b in
-                        guard let d = Fmt.parseDay(b["date"].string), let n = b["images"].double, n > 0 else { return nil }
-                        return (d, n)
-                    }
-                    .sorted { $0.day < $1.day }
-                    .suffix(30)
-            }
-        }
-        let remote = remoteUsage?["periods"][period.rawValue]["images"] ?? .null
-        if let count = remote["count"].double, count > 0 {
-            use.remote = Int(count)
-            use.images += Int(count)
-            if let unit = remote["cost"]["unit"].string, let cost = remote["cost"]["amount"].double {
-                if use.currency == unit {
-                    use.cost = (use.cost ?? 0) + cost
-                } else if use.currency == nil {
-                    use.currency = unit
-                    use.cost = cost
-                }
-                // A different currency is left out rather than mixed in.
-            }
-        }
-        return use.images > 0 ? use : nil
     }
 
     /// Convert each source to CNY before adding. Unknown prices stay unknown.
@@ -568,6 +516,45 @@ final class LocalUsageMergedCache {
 enum LocalUsage {
     private static let mergedCache = LocalUsageMergedCache()
 
+    struct ImageUsage {
+        let images: Double
+        let remoteImages: Double
+        let calls: Double?
+        let costs: [String: Double]
+        let localQuality: String
+        let localStatus: String?
+        let localReason: String?
+        let localDailyBuckets: [JSON]
+
+        var partial: Bool { localStatus.map { $0 != "available" } ?? false }
+        var estimateBasis: String { remoteImages > 0 ? "按各设备的可用记录估算" : "\(localQuality) 档估算" }
+    }
+
+    static func imageUsage(snapshot: Snapshot, remote: JSON?, period: Period) -> ImageUsage? {
+        let metric = snapshot.sources.first { $0.id == "codex" }?.metric("image_generation")
+        let value = metric?.value ?? .null
+        let localImages = value["periods"][period.rawValue]
+        let syncedImages = remote?["periods"][period.rawValue]["images"] ?? .null
+        let localCount = localImages["images"].double ?? 0
+        let remoteCount = syncedImages["count"].double ?? 0
+        guard !localImages.isNull || remoteCount > 0 else { return nil }
+
+        var costs: [String: Double] = [:]
+        if localCount > 0 || remoteCount == 0,
+           let unit = value["currency"].string, let amount = localImages["estimated_cost"].double {
+            costs[unit] = amount
+        }
+        let syncedCost = syncedImages["cost"]
+        if remoteCount > 0, let unit = syncedCost["unit"].string, let amount = syncedCost["amount"].double {
+            costs[unit, default: 0] += amount
+        }
+        // The sync projection carries image counts and estimates, but no call counts.
+        let calls = remoteCount == 0 && value["call_counts_available"].bool == true ? localImages["calls"].double : nil
+        return ImageUsage(images: localCount + remoteCount, remoteImages: remoteCount, calls: calls, costs: costs,
+                          localQuality: value["quality_assumption"].string ?? "high", localStatus: metric?.status,
+                          localReason: metric?.reason, localDailyBuckets: localCount > 0 ? value["daily_buckets"].array : [])
+    }
+
     /// Per-app totals from the same merged chain the usage tab renders, so an
     /// account card's token rows can never disagree with the tab. Keys are the
     /// group app names; callers map provider ids ("minimax_code" → "mcode").
@@ -666,12 +653,12 @@ enum LocalUsage {
     /// `syncHistory["usage"]`. Remote costs are already priced by the backend
     /// with the same local price table, so the headline cost stays one sum.
     static func mergedAll(snapshot: Snapshot, remote: JSON?, period: Period) -> JSON? {
-        guard let local = merged(snapshot: snapshot, period: period) else { return nil }
-        guard let usage = remote, !usage["periods"].isNull else { return local }
-        let window = usage["periods"][period.rawValue]
-        guard !window.isNull, (window["totals"]["total_tokens"].double ?? 0) > 0 else { return local }
+        let local = merged(snapshot: snapshot, period: period)
+        let window = remote?["periods"][period.rawValue] ?? .null
+        let remoteTokens = window["totals"]["total_tokens"].double ?? 0
+        guard remoteTokens > 0 else { return local }
 
-        var out = local.object
+        var out = local?.object ?? [:]
         var totals = out["totals"]?.object ?? [:]
         for key in ["requests", "reasoning", "unclassified", "fresh_input", "output",
                     "cache_read", "cache_write", "total_tokens", "peak_tokens", "offpeak_tokens"] {
@@ -703,6 +690,16 @@ enum LocalUsage {
                                      "models": cost["models"],
                                      "app_models": cost["app_models"]])
             out["cost_index"] = .object(index)
+
+            // Synced daily groups have no peak split and are priced at the base rate.
+            var offpeakCosts = out["local_offpeak_cost_models"]?.object ?? [:]
+            var models = offpeakCosts[unit]?.object ?? [:]
+            for (model, value) in cost["models"].object {
+                guard let amount = value.double else { continue }
+                models[model] = .number((models[model]?.double ?? 0) + amount)
+            }
+            offpeakCosts[unit] = .object(models)
+            out["local_offpeak_cost_models"] = .object(offpeakCosts)
         }
 
         var unpriced = out["unpriced_models"]?.array.compactMap(\.string) ?? []
@@ -711,7 +708,7 @@ enum LocalUsage {
         }
         out["unpriced_models"] = .array(unpriced.prefix(8).map { .string($0) })
         out["remote_devices"] = .number(window["device_count"].double ?? 0)
-        out["remote_tokens"] = .number(window["totals"]["total_tokens"].double ?? 0)
+        out["remote_tokens"] = .number(remoteTokens)
         return .object(out)
     }
 

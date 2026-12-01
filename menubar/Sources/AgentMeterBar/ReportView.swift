@@ -7,7 +7,7 @@ struct ReportView: View {
     @Environment(UsageStore.self) private var store
     /// 窗口皮肤跟随面板主题；这里直接读 store，避免环境值在自身 modifier 之外解析不到。
     private var theme: PanelTheme { store.theme }
-    /// 与「本机消耗」页共用同一个时间段筛选。
+    /// 与「消耗」页共用同一个时间段筛选。
     @AppStorage("usagePeriod") private var periodRaw = Period.today.rawValue
 
     @AppStorage("reportStyle") private var style: PanelTheme = .aurora
@@ -20,6 +20,7 @@ struct ReportView: View {
     @State private var petPhoto: NSImage?
 
     private var period: Period { Period(rawValue: periodRaw) ?? .today }
+    private var remoteUsage: JSON? { store.syncHistory?["usage"] }
 
     /// 桌宠开着（悬浮窗或面板舞台）才有照片可拍。
     private var petAvailable: Bool {
@@ -39,7 +40,7 @@ struct ReportView: View {
     }
 
     private func rebuildReport() {
-        data = store.snapshot.flatMap { ReportData.build(snapshot: $0, period: period, now: Date()) }
+        data = store.snapshot.flatMap { ReportData.build(snapshot: $0, remote: remoteUsage, period: period, now: Date()) }
     }
 
     private static let fileDay: DateFormatter = {
@@ -82,6 +83,7 @@ struct ReportView: View {
             }
         }
         .onChange(of: periodRaw) { rebuildReport() }
+        .onChange(of: remoteUsage) { rebuildReport() }
         .onChange(of: options) { options.save() }
         .onChange(of: options.pet, initial: true) { refreshPetPhoto() }
         .onChange(of: petAvailable) { refreshPetPhoto() }
@@ -94,7 +96,7 @@ struct ReportView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text("用量报告与分享").font(.system(size: 16, weight: .semibold))
-                Text("本机账本 · 金额统一人民币 · PNG")
+                Text((data?.scopeLabel ?? "用量汇总") + " · 金额统一人民币")
                     .font(.system(size: 11)).themeForeground(.tertiary)
                 Spacer()
                 PillTabs(items: Period.allCases, title: { $0.label },
@@ -178,7 +180,7 @@ struct ReportView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     Card {
-                        Text("当前时间段没有可分享的本机消耗记录。")
+                        Text("当前时间段没有可分享的消耗记录。")
                             .font(.system(size: 12)).themeForeground(.secondary)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -340,7 +342,7 @@ struct ReportView: View {
         Card {
             Text("数据来源").font(.system(size: 12, weight: .semibold))
             Text(data.sourceNote).font(.system(size: 11)).themeForeground(.secondary)
-            Text("只读聚合本机账本，不读取对话内容；费用为 API 等价估算。")
+            Text("费用为 API 等价估算。")
                 .font(.system(size: 11)).themeForeground(.tertiary)
             if data.periodStatus == "partial" {
                 Text("部分日期仅有日汇总，总量与费用可能偏小。")

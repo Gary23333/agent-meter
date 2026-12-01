@@ -75,4 +75,4 @@ Windows 网页登录适配使用 Microsoft WebView2 SDK 1.0.4314.35。SDK 许可
 
 ## Bundled runtime
 
-The macOS release bundles CPython and the PyInstaller bootloader. Their license texts are included in `Agent 用量.app/Contents/Resources/Licenses/`. PyInstaller's license includes an exception allowing distribution of applications built with its bootloader. Build dependencies are pinned in `requirements-build.txt`; no third-party installed application SDKs are bundled.
+The macOS release bundles CPython, the PyInstaller bootloader, and Sparkle. Their license texts are included in `Agent 用量.app/Contents/Resources/Licenses/`. PyInstaller's license includes an exception allowing distribution of applications built with its bootloader. Build dependencies are pinned in `requirements-build.txt`; no third-party installed application SDKs are bundled.

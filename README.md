@@ -1,7 +1,7 @@
 <!-- WORKSPACE-STATUS-START -->
 ## 当前入口与目录约定
 
-2026-11-24 更新。当前源码版本 v0.13.1：两台设备的额度合并展示，看起来像一台机器；全部额度互相同步并去重，Windows 修复同步上传为空的问题。
+2026-12-01 更新。v0.13.3 为 macOS 加入在线增量更新，报告与分享图使用多设备融合后的用量。
 
 - 目录导览：[STRUCTURE.md](STRUCTURE.md)；AI 接手先读 [AGENTS.md](AGENTS.md)，共享知识入口在 [docs/agent-knowledge/README.md](docs/agent-knowledge/README.md)。
 - Git：`main` 推送到 `github.com/Gary23333/agent-meter`；版本记录见 [CHANGELOG.md](CHANGELOG.md)。
@@ -26,7 +26,7 @@ python3 -m agent_meter verify        # 本机账本独立重算对账
 <p align="center">
   <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14+" />
   <img src="https://img.shields.io/badge/Windows-x64%20Alpha-0078D4?logo=windows" alt="Windows x64 Alpha" />
-  <img src="https://img.shields.io/badge/Version-v0.13.1-blue" alt="Version v0.13.1" />
+  <img src="https://img.shields.io/badge/Version-v0.13.3-blue" alt="Version v0.13.3" />
   <img src="https://img.shields.io/badge/Security-Read--only%20by%20default-red" alt="Read-only by default" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green" alt="License: MIT" /></a>
 </p>
@@ -236,6 +236,7 @@ CI 会跑 Python 3.9 / 3.12 / 3.14 离线回归、安装包版本校验、Swift 
 
 ## 最近更新
 
+- **v0.13.3**（2026-12-01）：macOS 可自动检查更新，匹配时优先下载增量包。报告预览及分享 PNG 汇总本机与已同步设备的用量。详见 [在线更新](docs/online-updates.md)。
 - **v0.13.1**（2026-11-24）：两台设备的额度合并展示，看起来像一台机器，卡片不再标注来源设备。
 - **v0.13.0**（2026-11-24）：全部额度互相同步并去重；没有账号标识的服务按额度走势判断是否同一账号；修复 Windows 同步上传为空；奖章和 Tibo 重置器改为实时光照的 3D 渲染。
 - **v0.12.x**（2026-11-19 ~ 20）：上线多机同步与短码配对，消耗页合并全部设备的用量。

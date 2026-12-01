@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 报告与分享卡的唯一数据源：口径与「本机消耗」页一致，直接复用 LocalUsage.merged。
+/// 报告与分享卡共用消耗页的多设备汇总。
 struct ReportData {
     struct CostPart: Identifiable {
         let id: String
@@ -29,15 +29,7 @@ struct ReportData {
         let cost: String
     }
 
-    struct ImageUsage {
-        let images: Double
-        let calls: Double?
-        let cost: String
-        let quality: String
-        let partial: Bool
-    }
-
-    let imageUsage: ImageUsage?
+    let imageUsage: LocalUsage.ImageUsage?
     let hasTokenUsage: Bool
     let deepseek: LocalUsage.DeepSeekPeak
     let period: Period
@@ -58,10 +50,12 @@ struct ReportData {
     let totalIsLowerBound: Bool
     let apps: [AppRow]
     let models: [ModelRow]
-    let includesLocal: [String]
+    let hasSyncedUsage: Bool
     let sourceNote: String
     let appCount: Int
     let periodStatus: String?
+
+    var scopeLabel: String { hasSyncedUsage ? "多设备消耗" : "本机消耗" }
 
     var dateRange: String {
         let formatter = DateFormatter()
@@ -74,7 +68,7 @@ struct ReportData {
         case .today: days = 0
         case .week: days = 6
         case .month: days = 29
-        case .all: return "全部本机历史 · 截至 " + formatter.string(from: generatedAt)
+        case .all: return "全部历史 · 截至 " + formatter.string(from: generatedAt)
         }
         let end = formatter.string(from: generatedAt)
         let start = formatter.string(from: calendar.date(byAdding: .day, value: -days, to: generatedAt) ?? generatedAt)
@@ -93,19 +87,11 @@ struct ReportData {
         return "未计价：" + names + more + "，费用为下界"
     }
 
-    static func build(snapshot: Snapshot, period: Period, now: Date) -> ReportData? {
-        let imageMetric = snapshot.sources.first { $0.id == "codex" }?.metric("image_generation")
-        let imageValue = imageMetric?.value ?? .null
-        let imagePeriod = imageValue["periods"][period.rawValue]
-        let merged = LocalUsage.merged(snapshot: snapshot, period: period)
-        guard merged != nil || !imagePeriod.isNull else { return nil }
+    static func build(snapshot: Snapshot, remote: JSON? = nil, period: Period, now: Date) -> ReportData? {
+        let imageUsage = LocalUsage.imageUsage(snapshot: snapshot, remote: remote, period: period)
+        let merged = LocalUsage.mergedAll(snapshot: snapshot, remote: remote, period: period)
+        guard merged != nil || imageUsage != nil else { return nil }
         let data = merged ?? .object([:])
-        let imageUsage: ImageUsage? = imagePeriod.isNull ? nil : ImageUsage(
-            images: imagePeriod["images"].double ?? 0,
-            calls: imageValue["call_counts_available"].bool == true ? imagePeriod["calls"].double : nil,
-            cost: imagePeriod["estimated_cost"].double.map { Fmt.amount($0, unit: imageValue["currency"].string) } ?? "—",
-            quality: imageValue["quality_assumption"].string ?? "high",
-            partial: imageMetric?.status != "available")
         let totals = data["totals"]
         func groupCost(_ g: JSON) -> [String: Double] { LocalUsage.groupCost(g, data: data) }
 
@@ -167,15 +153,21 @@ struct ReportData {
             costParts.append(CostPart(id: "local-\(unit)", label: "价格表", text: Fmt.amount(amount, unit: unit)))
         }
 
-        let includesLocal = data["includes_local"].array.compactMap { $0.string }
-        var sourceNames = includesLocal.map { Catalog.brand($0).name }
-        if imageUsage != nil { sourceNames.append("Codex 生图") }
-        var sourceNote = sourceNames.isEmpty ? "本机记录"
-            : "数据来自 " + sourceNames.joined(separator: "、") + " 本机记录"
+        let hasSyncedTokens = (data["remote_tokens"].double ?? 0) > 0
+        let hasSyncedUsage = hasSyncedTokens || (imageUsage?.remoteImages ?? 0) > 0
+        var sourceNames = data["includes_local"].array.compactMap(\.string).map { Catalog.brand($0).name }
+        if let imageUsage, imageUsage.localStatus != nil, imageUsage.remoteImages == 0 || imageUsage.images > imageUsage.remoteImages {
+            sourceNames.append("Codex 生图")
+        }
+        var sourceNote = "数据来自本机记录"
+        if hasSyncedUsage {
+            sourceNote = sourceNames.isEmpty ? "数据来自其他设备的同步记录" : "数据来自本机与已同步设备"
+        } else if !sourceNames.isEmpty {
+            sourceNote = "数据来自 " + sourceNames.joined(separator: "、") + " 本机记录"
+        }
+        if hasSyncedTokens { sourceNote += " · 同步 Token 费用按谷价估算" }
         if let n = totals["unclassified"].double, n > 0 { sourceNote += " · " + Fmt.tokens(n) + " Token 未拆分、未估价" }
-        // Several ledgers expose reasoning separately. Include it in output
-        // so the composition adds up to the headline total.
-        let reasoning = data["groups"].array.reduce(0.0) { $0 + ($1["reasoning"].double ?? 0) }
+        let reasoning = totals["reasoning"].double ?? 0
         return ReportData(imageUsage: imageUsage, hasTokenUsage: merged != nil,
                           deepseek: LocalUsage.deepseekPeak(data: data),
                           period: period, generatedAt: now,
@@ -191,7 +183,7 @@ struct ReportData {
                           unpricedModels: data["unpriced_models"].array.compactMap { $0.string },
                           totalIsLowerBound: data["total_is_lower_bound"].bool == true,
                           apps: apps, models: models,
-                          includesLocal: includesLocal, sourceNote: sourceNote,
+                          hasSyncedUsage: hasSyncedUsage, sourceNote: sourceNote,
                           appCount: appMap.count,
                           periodStatus: data["period_status"].string)
     }

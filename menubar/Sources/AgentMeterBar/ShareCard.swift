@@ -67,7 +67,7 @@ struct ShareCard: View {
             .foregroundStyle(ink)
             Spacer(minLength: 8)
             VStack(alignment: .trailing, spacing: 2) {
-                Text("\(data.period.label) · 本机消耗")
+                Text("\(data.period.label) · \(data.scopeLabel)")
                 Text(data.dateRange)
             }
             .font(.system(size: smallSize))
@@ -75,11 +75,15 @@ struct ShareCard: View {
         }
     }
 
+    private var sourceCredit: String {
+        (data.hasSyncedUsage ? "含已同步设备记录" : "数据来自本机账本") + " · 不含对话内容"
+    }
+
     @ViewBuilder private var footerRow: some View {
         if options.qrCode || (options.pet && petImage != nil) {
             HStack(alignment: .bottom, spacing: 10) {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("数据来自本机账本 · 只读聚合 · 不含对话内容")
+                    Text(sourceCredit)
                     if options.costs { Text("API 等价估算 · " + Fmt.currencyNote) }
                 }
                 .font(.system(size: 9))
@@ -98,7 +102,7 @@ struct ShareCard: View {
             .padding(.top, 4)
         } else {
             HStack(spacing: 8) {
-                Text("数据来自本机账本 · 只读聚合 · 不含对话内容")
+                Text(sourceCredit)
                 Spacer(minLength: 6)
                 if options.costs { Text("API 等价估算 · " + Fmt.currencyNote) }
             }
@@ -358,7 +362,7 @@ struct ShareCard: View {
                 metric("谷时 Token", Fmt.tokens(data.deepseek.offpeakTokens))
             }
             if options.costs {
-                Text("峰时估算 \(amounts(data.deepseek.peakCosts)) · 谷时估算 \(amounts(data.deepseek.offpeakCosts))")
+                Text("峰价估算 \(amounts(data.deepseek.peakCosts)) · 谷价估算 \(amounts(data.deepseek.offpeakCosts))")
                     .font(.system(size: smallSize)).foregroundStyle(muted)
             }
             let unsplit = max(0, data.deepseek.totalTokens - data.deepseek.peakTokens - data.deepseek.offpeakTokens)
@@ -369,17 +373,17 @@ struct ShareCard: View {
         }
     }
 
-    private func imageBlock(_ images: ReportData.ImageUsage) -> some View {
+    private func imageBlock(_ images: LocalUsage.ImageUsage) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             sectionTitle("Codex 生图", trailing: "独立统计")
             HStack {
                 metric("图片", Fmt.grouped(images.images) + " 张")
                 metric("调用", images.calls.map { Fmt.grouped($0) + " 次" } ?? "未知")
-                if options.costs { metric("生图估算", images.cost) }
+                if options.costs { metric("生图估算", Fmt.moneyLabel(images.costs)) }
             }
             Text(options.costs
-                 ? "按 \(images.quality) 质量估算，仅含输出；未并入 Token 费用。"
-                 : "仅统计 Codex 本机归档图片，未并入 Token 总量。")
+                 ? "\(images.estimateBasis)，仅含输出，费用独立统计。"
+                 : "统计 Codex 内置生图归档张数。")
                 .font(.system(size: smallSize - 1)).foregroundStyle(muted)
             if images.partial {
                 Text("生图数据不完整或为上次记录")

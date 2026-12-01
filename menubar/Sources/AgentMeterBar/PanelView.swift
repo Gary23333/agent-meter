@@ -222,6 +222,7 @@ struct PanelView: View {
                 }
             }
             Divider()
+            CheckForUpdatesButton()
             Button("退出 Agent 用量") { NSApp.terminate(nil) }
         } label: {
             Image(systemName: "ellipsis")

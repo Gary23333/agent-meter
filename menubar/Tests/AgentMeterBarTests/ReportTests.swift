@@ -2,8 +2,12 @@ import XCTest
 @testable import AgentMeterBar
 
 final class ReportTests: XCTestCase {
+    private func json(_ text: String) throws -> JSON {
+        try JSONDecoder().decode(JSON.self, from: Data(text.utf8))
+    }
+
     private func snapshot(_ sources: String) throws -> Snapshot {
-        Snapshot(try JSONDecoder().decode(JSON.self, from: Data("{\"sources\":\(sources)}".utf8)))
+        Snapshot(try json("{\"sources\":\(sources)}"))
     }
 
     func testMixedSourcesConvertToSingleCurrencyAndPreserveReasoning() throws {
@@ -44,22 +48,77 @@ final class ReportTests: XCTestCase {
         XCTAssertEqual(Catalog.applicationID("kimi_chat"), "kimi_desktop")
     }
 
-    func testRemoteUsageAddsTokensAndCostToLocal() throws {
+    func testShareReportUsesMergedTokensRequestsAndRankings() throws {
         let snap = try snapshot("""
         [{"id":"codex","scope":"local_session_history","metrics":{
-           "tokens":{"value":{"periods":{"7d":{"totals":{"total_tokens":100,"requests":4},"groups":[{"app":"codex","model":"gpt-5.4","total_tokens":100}]}}}},
-           "cost":{"value":{"basis":"local_price_table","unit":"USD","periods":{"7d":{"amount":2,"models":{"gpt-5.4":2}}}}}}}]
+           "tokens":{"value":{"periods":{"7d":{"totals":{"total_tokens":100,"requests":4,"fresh_input":60,"cache_read":40},
+             "groups":[{"app":"codex","model":"gpt-5.4","total_tokens":100,"requests":4}]}}}},
+           "cost":{"value":{"basis":"local_price_table","unit":"CNY","periods":{"7d":{"amount":2,"models":{"gpt-5.4":2}}}}}}}]
         """)
-        let remote = try JSONDecoder().decode(JSON.self, from: Data("""
-        {"device_count":1,"periods":{"7d":{"totals":{"total_tokens":50,"requests":1},"groups":[{"app":"zcode","model":"glm-5.3","total_tokens":50,"source":"sync"}],"device_count":1,"cost":{"unit":"USD","amount":"1.5","models":{"glm-5.3":"1.5"},"app_models":{"zcode":{"glm-5.3":"1.5"}},"unmatched_models":[]}}}}
-        """.utf8))
+        let remote = try json("""
+        {"device_count":2,"periods":{"7d":{
+          "totals":{"total_tokens":80,"requests":3,"fresh_input":20,"cache_read":30,"output":20,"reasoning":10},
+          "groups":[{"app":"codex","model":"openai/gpt-5-4","total_tokens":30,"requests":1},
+                    {"app":"dsh","model":"deepseek-v4","total_tokens":50,"requests":2,"reasoning":10}],
+          "device_count":2,"cost":{"unit":"CNY","amount":3,"models":{"openai/gpt-5-4":1,"deepseek-v4":2},
+            "app_models":{"codex":{"openai/gpt-5-4":1},"dsh":{"deepseek-v4":2}},"unmatched_models":["unpriced-model"]}}}}
+        """)
         let data = try XCTUnwrap(LocalUsage.mergedAll(snapshot: snap, remote: remote, period: .week))
-        XCTAssertEqual(data["totals"]["total_tokens"].double, 150)
-        XCTAssertEqual(data["totals"]["requests"].double, 5)
-        XCTAssertEqual(data["groups"].array.count, 2)
-        XCTAssertEqual(data["local_cost"]["USD"].double, 3.5)
-        XCTAssertEqual(data["remote_devices"].double, 1)
-        XCTAssertEqual(LocalUsage.groupCost(data["groups"].array[1], data: data)["USD"], 1.5)
+        let report = try XCTUnwrap(ReportData.build(snapshot: snap, remote: remote, period: .week, now: Date()))
+        XCTAssertEqual(report.totalTokens, data["totals"]["total_tokens"].double)
+        XCTAssertEqual(report.totalTokens, 180)
+        XCTAssertEqual(report.requests, 7)
+        XCTAssertEqual(report.output, 30)
+        XCTAssertEqual(report.cacheHitRate, 70.0 / 150.0)
+        XCTAssertEqual(report.costAmount, 5)
+        XCTAssertEqual(report.apps.map(\.tokens), [130, 50])
+        XCTAssertEqual(report.apps.first?.requests, 5)
+        XCTAssertEqual(report.models.map(\.tokens), [130, 50])
+        XCTAssertEqual(report.models.first?.cost, Fmt.amount(3, unit: "CNY"))
+        XCTAssertEqual(report.deepseek.totalTokens, 50)
+        XCTAssertEqual(report.deepseek.offpeakTokens, 0)
+        XCTAssertEqual(report.deepseek.offpeakCosts["CNY"], 2)
+        XCTAssertEqual(report.unpricedModels, ["unpriced-model"])
+        XCTAssertEqual(report.scopeLabel, "多设备消耗")
+        XCTAssertTrue(report.sourceNote.contains("本机与已同步设备"))
+        XCTAssertNil(ReportData.build(snapshot: snap, remote: remote, period: .today, now: Date()))
+    }
+
+    func testRemoteOnlyUsageProducesShareReport() throws {
+        let snap = try snapshot("[]")
+        let remote = try json("""
+        {"periods":{"all":{"totals":{"total_tokens":42,"requests":2},"device_count":1,
+          "groups":[{"app":"codex","model":"gpt-5.4","total_tokens":42,"requests":2}]}}}
+        """)
+        let report = try XCTUnwrap(ReportData.build(snapshot: snap, remote: remote, period: .all, now: Date()))
+        XCTAssertTrue(report.hasTokenUsage)
+        XCTAssertEqual(report.totalTokens, 42)
+        XCTAssertEqual(report.apps.first?.id, "codex")
+        XCTAssertEqual(report.costText, "—")
+        XCTAssertTrue(report.dateRange.hasPrefix("全部历史"))
+        XCTAssertTrue(report.sourceNote.contains("其他设备的同步记录"))
+    }
+
+    func testReportCombinesSyncedImagesAndEstimatesWithoutAssumingCallCounts() throws {
+        let snap = try snapshot("""
+        [{"id":"codex","metrics":{"image_generation":{"status":"available","value":{"currency":"USD",
+          "call_counts_available":true,"periods":{"7d":{"images":8,"calls":4,"estimated_cost":"0.4"}}}}}}]
+        """)
+        let remote = try json("""
+        {"device_count":0,"periods":{"7d":{"images":{"count":3,"cost":{"unit":"CNY","amount":2}}}}}
+        """)
+        let localReport = try XCTUnwrap(ReportData.build(snapshot: snap, period: .week, now: Date()))
+        XCTAssertEqual(localReport.imageUsage?.calls, 4)
+        XCTAssertEqual(localReport.scopeLabel, "本机消耗")
+        let report = try XCTUnwrap(ReportData.build(snapshot: snap, remote: remote, period: .week, now: Date()))
+        XCTAssertFalse(report.hasTokenUsage)
+        XCTAssertEqual(report.imageUsage?.images, 11)
+        XCTAssertEqual(report.imageUsage?.costs, ["USD": 0.4, "CNY": 2])
+        XCTAssertNil(report.imageUsage?.calls)
+        XCTAssertTrue(report.hasSyncedUsage)
+        let remoteOnly = try XCTUnwrap(ReportData.build(snapshot: try snapshot("[]"), remote: remote, period: .week, now: Date()))
+        XCTAssertEqual(remoteOnly.imageUsage?.images, 3)
+        XCTAssertTrue(remoteOnly.sourceNote.contains("其他设备的同步记录"))
     }
 
     func testImageOnlyReportAndUnknownCalls() throws {

@@ -7,16 +7,46 @@ here="$(cd "$(dirname "$0")/.." && pwd)"
 root="$(cd "$here/.." && pwd)"
 
 version="$(cat "$root/VERSION")"
-app="$here/../release/Agent 用量.app"
+app="${AGENT_METER_APP_OUTPUT:-$root/release/Agent 用量.app}"
+case "$app" in *.app) ;; *) echo "error: app output must end in .app" >&2; exit 1 ;; esac
+SIGN_MODE="${SIGN_MODE:-dev}"
+update_key_file="${AGENT_METER_UPDATE_PUBLIC_KEY_FILE:-}"
+update_feed="${AGENT_METER_UPDATE_FEED_URL:-https://update.joycine.xyz/agentmeter/appcast.xml}"
+if [ "$SIGN_MODE" = "dist" ] && [ -z "$update_key_file" ]; then
+    update_key_file="$root/scripts/update-server/public-ed25519.txt"
+fi
+if [ -n "$update_key_file" ]; then
+    update_key="$(cat "$update_key_file")"
+    printf '%s\n' "$update_key" | grep -Eq '^[A-Za-z0-9+/]{43}=$' || { echo "error: invalid Sparkle public key" >&2; exit 1; }
+    case "$update_feed" in
+        https://?*/appcast.xml) ;;
+        http://127.0.0.1:[0-9]*/agentmeter/appcast.xml) [ "$SIGN_MODE" != dist ] || { echo "error: distribution updates require HTTPS" >&2; exit 1; } ;;
+        *) echo "error: invalid Sparkle update feed" >&2; exit 1 ;;
+    esac
+fi
+
+if [ -n "${AGENT_METER_SWIFT_BIN_DIR:-}" ]; then
+    bin_dir="$AGENT_METER_SWIFT_BIN_DIR"
+else
+    swift build -c release --package-path "$here" -Xswiftc -debug-prefix-map -Xswiftc "$root=."
+    bin_dir="$(swift build -c release --package-path "$here" --show-bin-path)"
+fi
+[ -x "$bin_dir/AgentMeterBar" ] && [ -d "$bin_dir/Sparkle.framework" ] || {
+    echo "error: missing AgentMeterBar or Sparkle.framework in $bin_dir" >&2; exit 1;
+}
 
 sh "$root/scripts/build-backend.sh"
-swift build -c release --package-path "$here" -Xswiftc -debug-prefix-map -Xswiftc "$root=."
-bin="$(swift build -c release --package-path "$here" --show-bin-path)/AgentMeterBar"
 
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-cp "$bin" "$app/Contents/MacOS/AgentMeterBar"
-strip -S "$app/Contents/MacOS/AgentMeterBar"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Frameworks" "$app/Contents/Resources"
+executable="$app/Contents/MacOS/AgentMeterBar"
+framework="$app/Contents/Frameworks/Sparkle.framework"
+cp "$bin_dir/AgentMeterBar" "$executable"
+strip -S "$executable"
+ditto "$bin_dir/Sparkle.framework" "$framework"
+if ! otool -l "$executable" | grep -Fq '@executable_path/../Frameworks'; then
+    install_name_tool -add_rpath '@executable_path/../Frameworks' "$executable"
+fi
 cp -R "$root/.runtime/build/backend/agent-meter-backend" "$app/Contents/Resources/backend"
 cp "$here/Resources/AppIcon.icns" "$app/Contents/Resources/"
 # Desktop pet: the web runtime and the built-in packs (data, images and the runtime's own scripts). The app serves
@@ -29,6 +59,7 @@ cp "$root/THIRD_PARTY_NOTICES.md" "$app/Contents/Resources/"
 cp "$root/LICENSE" "$app/Contents/Resources/LICENSE.txt"
 # Include the licenses for the redistributed Python runtime and bootloader.
 "${PYTHON:-python3}" "$root/scripts/copy-runtime-licenses.py" "$app/Contents/Resources/Licenses"
+cp "$here/Resources/Sparkle-LICENSE.txt" "$app/Contents/Resources/Licenses/Sparkle.txt"
 
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -42,7 +73,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$version</string>
-  <key>CFBundleVersion</key><string>1</string>
+  <key>CFBundleVersion</key><string>$version</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
@@ -51,6 +82,16 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+if [ -n "$update_key_file" ]; then
+    info="$app/Contents/Info.plist"
+    plutil -insert SUFeedURL -string "$update_feed" "$info"
+    plutil -insert SUPublicEDKey -string "$update_key" "$info"
+    plutil -insert SUEnableAutomaticChecks -bool YES "$info"
+    plutil -insert SUAllowsAutomaticUpdates -bool NO "$info"
+    plutil -insert SUVerifyUpdateBeforeExtraction -bool YES "$info"
+    plutil -insert SURequireSignedFeed -bool YES "$info"
+    plutil -insert SUSignedFeedFailureExpirationInterval -integer 0 "$info"
+fi
 
 # A stable identity keeps Keychain "Always Allow" across rebuilds; ad-hoc
 # signing changes every build and re-prompts. SIGN_MODE picks the identity:
@@ -62,7 +103,6 @@ PLIST
 pick_sign_identity() {
     security find-identity -v -p codesigning | awk -v pat="$1" '$0 ~ pat { print $2; exit }'
 }
-SIGN_MODE="${SIGN_MODE:-dev}"
 if [ -n "${SIGN_IDENTITY:-}" ]; then
     sign_id="$SIGN_IDENTITY"
 else
@@ -113,10 +153,13 @@ if [ "$SIGN_MODE" = "dist" ]; then
     done
 fi
 if [ "$SIGN_MODE" = "dist" ]; then
-    codesign --force --deep --options runtime --timestamp --sign "$sign_id" "$app" >/dev/null
+    codesign --force --deep --preserve-metadata=entitlements --options runtime --timestamp --sign "$sign_id" "$framework"
+    codesign --force --options runtime --timestamp --sign "$sign_id" "$app"
 else
-    codesign --force --deep --options runtime --sign "$sign_id" "$app" >/dev/null
+    codesign --force --deep --preserve-metadata=entitlements --options runtime --sign "$sign_id" "$framework"
+    codesign --force --options runtime --sign "$sign_id" "$app"
 fi
+codesign --verify --deep --strict "$app"
 
 # Optional notarization in dist mode when credentials are provided.
 if [ "$SIGN_MODE" = "dist" ]; then
