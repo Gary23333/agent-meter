@@ -195,7 +195,7 @@ private struct PeriodSummary: View {
                     Text("\(Fmt.grouped(totals["requests"].double ?? 0)) 次请求")
                         .font(theme.font(11, weight: .medium)).themeForeground(.tertiary)
                 }
-                .frame(minHeight: 78, maxHeight: .infinity, alignment: .topLeading)
+                .frame(minHeight: 78, maxHeight: .infinity, alignment: .leading)
             }
             Card(tint: Color(red: 0.15, green: 0.82, blue: 0.62)) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -213,7 +213,7 @@ private struct PeriodSummary: View {
                             .help("这些模型在本地价格表里没有匹配条目，未计入估算；可在「API 价格表（本机估算）…」里补充")
                     }
                 }
-                .frame(minHeight: 78, maxHeight: .infinity, alignment: .topLeading)
+                .frame(minHeight: 78, maxHeight: .infinity, alignment: .leading)
             }
             .help("按 API 价格估算，不是订阅账单")
         }
