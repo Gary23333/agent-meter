@@ -220,10 +220,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
                     ? "：\(Fmt.moment(close, now: now)) 前落地，去 Codex 确认额度。"
                     : "：\(Fmt.moment(close, now: now)) 已过，本机还没看到刷新。")))
         }
-        if let latest = source.metric("reset_forecast")?.value["history_events"].array.first,
-           latest["kind"].string == "reset", let at = latest["announced_at"].date,
-           at <= now, now.timeIntervalSince(at) < 3 * 86400,
-           ["high", "medium"].contains(latest["confidence"].string ?? "") {
+        if let value = source.metric("reset_forecast")?.value,
+           let latest = ForecastLanding.recent(in: value, now: now, within: 3 * 86400),
+           let at = latest["announced_at"].date {
             let corroborated = latest["sources"].array.count > 1
             let detail = corroborated ? "，\(latest["sources"].array.count) 家印证" : "，仅 1 家记录"
             out.append(Alert(key: "tiboLanded|\(latest["post_id"].string ?? "")",

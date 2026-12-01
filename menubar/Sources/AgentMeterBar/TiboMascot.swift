@@ -7,7 +7,7 @@ import SwiftUI
 
 enum TiboMood {
     case resetting   // 已公告时段正在进行
-    case celebrate   // 追踪站 24 小时内记录到一次全员重置
+    case celebrate   // 追踪站 24 小时内观测到一次全员重置落地（只有预告不算）
     case excited     // 站内挂着承诺，或 48 小时中位 ≥ 50%
     case waiting     // 48 小时中位 ≥ 20%
     case sleepy      // 其余情况
@@ -19,11 +19,7 @@ enum TiboMood {
         if targets.contains(where: { $0["kind"].string == "promised_reset" && $0["state"].string == "inside_window" }) {
             return .resetting
         }
-        if let latest = forecast["history_events"].array.first, latest["kind"].string == "reset",
-           let at = latest["announced_at"].date, at <= now, now.timeIntervalSince(at) < 86400,
-           ["high", "medium"].contains(latest["confidence"].string ?? "") {
-            return .celebrate
-        }
+        if ForecastLanding.recent(in: forecast, now: now) != nil { return .celebrate }
         let horizons = forecast["ensemble"]["horizons"].object
         guard !horizons.isEmpty else { return .offline }
         let median = horizons["48h"]?["weighted_median"].double ?? horizons["24h"]?["weighted_median"].double ?? 0

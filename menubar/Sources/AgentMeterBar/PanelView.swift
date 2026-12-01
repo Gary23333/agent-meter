@@ -177,6 +177,9 @@ struct PanelView: View {
             Button("数据状态与省资源…") { DataStatusWindow.show() }
             Toggle("读取 Claude 额度", isOn: Binding(get: { store.claudeEnabled }, set: { store.claudeEnabled = $0 }))
             Toggle("全员重置预测（联网读第三方追踪站）", isOn: Binding(get: { store.forecastEnabled }, set: { store.forecastEnabled = $0 }))
+            Toggle("其他厂商重置新闻（读 claude-resets.com）", isOn: Binding(get: { store.forecastNewsEnabled }, set: { store.forecastNewsEnabled = $0 }))
+                .disabled(!store.forecastEnabled)
+                .help("Anthropic 等厂商公布的重置与重置卡发放；只读公开页面，不上传任何本机数据")
             // Daily credits are claimed when the user asks, never on a timer:
             // there is no switch to turn on and no time to pick.
             Button(store.claimingAll ? "领取中…" : "领取每日积分") {

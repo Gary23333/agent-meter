@@ -374,12 +374,14 @@ struct AccountCard: View {
         let top = balanceRows
         let bottom = renewalAndTokenRows
         let cards = source.metric("reset_cards")?.value["cards"].array ?? []
-        if !top.isEmpty || !bottom.isEmpty || resetCardRow != nil {
+        if !top.isEmpty || !bottom.isEmpty || resetCardRow != nil || resetCardHint != nil {
             VStack(spacing: 7) {
                 ForEach(top.indices, id: \.self) { top[$0] }
                 if let row = resetCardRow {
                     row
                     if !cards.isEmpty { ResetCardStrip(cards: cards, now: now, tint: tint).padding(.bottom, 2) }
+                } else if let hint = resetCardHint {
+                    hint
                 }
                 ForEach(bottom.indices, id: \.self) { bottom[$0] }
             }
@@ -399,8 +401,22 @@ struct AccountCard: View {
         let count = Int(cards["available_count"].double ?? 0)
         let expiries = cards["cards"].array.compactMap { $0["expires_at"].date }.filter { $0 > now }.sorted()
         let next = expiries.first ?? cards["next_known_expiry"].date
+        var parts: [String] = []
+        if let next { parts.append("最早 \(Fmt.moment(next, now: now)) 到期") }
+        // Claude says which stored resets can be used right now (a paused or blocked one cannot).
+        if count > 0, let usable = cards["usable_now_count"].double, Int(usable) < count {
+            parts.append("现可用 \(Int(usable)) 张")
+        }
         return InfoRow(symbol: "ticket", title: "重置卡", value: "\(count) 张",
-                       detail: next.map { "最早 \(Fmt.moment($0, now: now)) 到期" })
+                       detail: parts.isEmpty ? nil : parts.joined(separator: " · "))
+    }
+
+    /// Claude reads its stored resets only from a claude.ai web or desktop session; through the Claude Code
+    /// login they are unreadable, and saying so beats a card that silently has no reset cards.
+    private var resetCardHint: InfoRow? {
+        guard let m = source.metrics["reset_cards"], !m.hasValue,
+              m.reason == "claude_reset_cards_need_web_session" else { return nil }
+        return InfoRow(symbol: "ticket", title: "重置卡", value: "未读取", detail: Catalog.reason(m.reason))
     }
 
     /// Balances and credit buckets, then when credits next refresh.
@@ -818,34 +834,54 @@ struct QuotaBar: View {
     }
 }
 
-/// One chip per reset card, coloured by how soon it expires.
+/// One chip per kind of reset card, coloured by how soon it expires. Cards of the same
+/// recognised type and expiry share a chip ("Fable 重置 ×2"); three chips fill a row.
 struct ResetCardStrip: View {
     let cards: [JSON]
     let now: Date
     let tint: Color
     @Environment(\.panelTheme) private var theme
     @Environment(\.colorScheme) private var scheme
+    private static let perRow = 3
 
     var body: some View {
-        HStack(spacing: 7) {
-            ForEach(cards.indices, id: \.self) { i in
-                let exp = cards[i]["expires_at"].date
-                let days = exp.map { Int($0.timeIntervalSince(now) / 86400) }
-                let urgent = (days ?? 99) < 7
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("第 \(i + 1) 张").font(theme.font(10, weight: .medium)).themeForeground(.tertiary)
-                    Text(exp.map { Fmt.day($0, now: now) } ?? "未知")
-                        .font(.system(size: 11, weight: .semibold, design: theme.numberDesign))
-                        .themeForeground().monospacedDigit()
-                    Text(days.map { $0 >= 0 ? "\($0) 天后到期" : "已到期" } ?? "")
-                        .font(theme.font(10, weight: .medium))
-                        .foregroundStyle(urgent ? Color.orange : theme.textColor(.secondary, scheme: scheme))
+        let groups = ResetCardCopy.groups(cards)
+        // One or two chips split the width between them (as before); more wrap into rows of three.
+        let columns = min(Self.perRow, max(groups.count, 1))
+        let rows = stride(from: 0, to: groups.count, by: columns).map { Array(groups[$0 ..< min($0 + columns, groups.count)]) }
+        VStack(spacing: 7) {
+            ForEach(rows.indices, id: \.self) { r in
+                HStack(spacing: 7) {
+                    ForEach(rows[r]) { group in chipView(group) }
+                    // Keep a short last row at the same chip width as the rows above it.
+                    ForEach(0 ..< (columns - rows[r].count), id: \.self) { _ in
+                        Color.clear.frame(maxWidth: .infinity, minHeight: 1)
+                    }
                 }
-                .padding(.horizontal, 9).padding(.vertical, 7)
-                .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
-                .background { chip(urgent: urgent) }
+                // Chips of one row share the height of the tallest (a note adds a line).
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    private func chipView(_ group: ResetCardCopy.Group) -> some View {
+        let urgent = ResetCardCopy.isUrgent(group.expires, now: now)
+        let title = (group.title ?? "第 \(group.position) 张") + (group.count > 1 ? " ×\(group.count)" : "")
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(theme.font(10, weight: .medium)).themeForeground(.tertiary).lineLimit(1)
+            Text(group.expires.map { Fmt.day($0, now: now) } ?? "未知")
+                .font(.system(size: 11, weight: .semibold, design: theme.numberDesign))
+                .themeForeground().monospacedDigit()
+            Text(ResetCardCopy.remaining(group.expires, now: now))
+                .font(theme.font(10, weight: .medium))
+                .foregroundStyle(urgent ? Color.orange : theme.textColor(.secondary, scheme: scheme))
+            if let note = group.note {
+                Text(note).font(theme.font(10)).themeForeground(.tertiary).lineLimit(2)
+            }
+        }
+        .padding(.horizontal, 9).padding(.vertical, 7)
+        .frame(maxWidth: .infinity, minHeight: 58, maxHeight: .infinity, alignment: .topLeading)
+        .background { chip(urgent: urgent) }
     }
 
     @ViewBuilder private func chip(urgent: Bool) -> some View {

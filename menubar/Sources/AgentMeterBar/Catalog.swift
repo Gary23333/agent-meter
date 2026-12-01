@@ -245,10 +245,22 @@ enum Catalog {
             "unexpected_forecast_shape": "追踪站返回的内容读不懂",
             "forecast_source_stale": "该站更新时间太久，已从合成中剔除",
             "no_machine_readable_reset_time": "公告只说会重置、没给可机读的时间",
+            "unsupported_history_contract": "追踪站时间线改了字段格式，历史暂不更新",
+            "unsupported_news_contract": "新闻源改了字段格式，此项暂停",
+            "unexpected_news_shape": "新闻源返回的内容读不懂",
+            "unexpected_history_shape": "追踪站时间线返回的内容读不懂",
+            "not_read_yet": "还没读到",
+            "claude_reset_cards_need_web_session": "Claude Code 登录读不到重置卡，需 claude.ai 网页登录或 Claude 桌面端会话",
+            "claude_reset_cards_not_returned": "Claude 没有返回重置卡信息（可能当前没有可用的重置）",
+            "claude_reset_cards_param_rejected": "Claude 不再接受重置卡查询参数，只显示额度",
+            "unsupported_claude_reset_contract": "Claude 重置卡返回格式暂未支持，额度不受影响",
             "adapter_not_implemented": "尚无适配器",
             "unexpected_source_error": "未知错误",
         ]
-        return map[code] ?? code
+        if let known = map[code] { return known }
+        // Third-party sites answer with plain HTTP errors (a 502 from a dead tracker is common).
+        if code.hasPrefix("http_"), Int(code.dropFirst(5)) != nil { return "服务器返回 HTTP \(code.dropFirst(5))" }
+        return code
     }
 
     static func bucketLabel(_ q: JSON) -> String {

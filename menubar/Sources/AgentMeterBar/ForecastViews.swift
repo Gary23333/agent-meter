@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-/// ChatGPT / Codex 全员重置（社区称「Tibo 重置」）预测页。
+/// ChatGPT / Codex 全员重置（社区称「Tibo 重置」）预测页，外加其他厂商的重置新闻。
 ///
 /// 这里只展示第三方追踪站各自的公布值与它们自己的依据，不是本机测量，
 /// 也不与各账户自身的 5 小时 / 每周窗口混在一起。
@@ -13,15 +13,19 @@ struct ForecastView: View {
         let source = snapshot.sources.first { $0.id == "reset_forecast" }
         VStack(alignment: .leading, spacing: 12) {
             if let source, let forecast = source.metric("reset_forecast") {
-                TiboHeroCard(source: source, forecast: forecast.value,
-                             targets: source.metric("known_reset_countdown")?.value["targets"].array ?? [], now: now)
+                let targets = source.metric("known_reset_countdown")?.value["targets"].array ?? []
+                TiboHeroCard(source: source, forecast: forecast.value, targets: targets, now: now)
                 if !forecast.value["ensemble"].object.isEmpty {
-                    EnsembleCard(ensemble: forecast.value["ensemble"])
+                    EnsembleCard(ensemble: forecast.value["ensemble"], rows: forecast.value["sources"].array)
                 }
                 PromiseCard(promises: forecast.value["promises"].array, now: now)
-                CountdownCard(targets: source.metric("known_reset_countdown")?.value["targets"].array ?? [], now: now)
+                CountdownCard(targets: targets, now: now)
+                if !forecast.value["news"].isNull {
+                    NewsCard(news: forecast.value["news"], reserves: snapshot.accountSources.filter { reserveCount($0) > 0 }, now: now)
+                }
                 SourcesCard(rows: forecast.value["sources"].array, now: now)
                 HistoryCard(events: forecast.value["history_events"].array, now: now)
+                LandingDisclosure(now: now)
             } else if let source {
                 UnavailableCard(source: source)
             } else {
@@ -33,6 +37,11 @@ struct ForecastView: View {
             }
         }
     }
+}
+
+/// 账户里还握着几张重置卡（新闻卡顶部的「你手里的重置卡」用）。
+private func reserveCount(_ source: Source) -> Int {
+    Int(source.metric("reset_cards")?.value["available_count"].double ?? 0)
 }
 
 private enum ForecastHorizon: String, CaseIterable, Identifiable {
@@ -173,7 +182,12 @@ extension ForecastCopy {
         case "label_only": return target["kind"].string == "typical_window" ? "仅文字描述" : "未给时间"
         case "inside_window": return "窗口进行中"
         case "elapsed_awaiting_landing": return "已过 · 等待落地"
-        default: return target["close_at"].date.map { Fmt.countdown(to: $0, now: now) } ?? "—"
+        default:
+            // An announced "around 4pm" counts down to that instant, not to the far edge of the window.
+            if target["kind"].string == "promised_reset", let focus = target["target_at"].date, focus > now {
+                return "预计 " + Fmt.countdown(to: focus, now: now)
+            }
+            return target["close_at"].date.map { Fmt.countdown(to: $0, now: now) } ?? "—"
         }
     }
 
@@ -188,6 +202,9 @@ extension ForecastCopy {
         case "inside_window": return name + " · 进行中"
         case "elapsed_awaiting_landing": return name + " · 已过，等待落地"
         default:
+            if promised, let focus = target["target_at"].date, focus > now {
+                return "已公告 · 预计 " + Fmt.countdown(to: focus, now: now)
+            }
             if let open = target["open_at"].date, open > now {
                 return name + " · " + Fmt.countdown(to: open, now: now)
             }
@@ -265,11 +282,17 @@ private struct TiboHeroCard: View {
             let close = target?["close_at"].date.map { Fmt.moment($0, now: now) } ?? "公告时段内"
             return ("按下去啦！公告时段进行中", "\(target?["label"].string ?? "已公告的重置")：\(close) 前落地，记得去 Codex 看额度。")
         case .celebrate:
-            let latest = forecast["history_events"].array.first
+            let latest = ForecastLanding.recent(in: forecast, now: now)
             let at = latest?["announced_at"].date.map { Fmt.ago($0, now: now) } ?? "刚刚"
             let n = latest?["sources"].array.count ?? 0
-            return ("叮～刚重置过啦！", "追踪站记录到 \(at)有一次全员重置" + (n > 1 ? "，\(n) 家印证。" : "，目前仅 1 家记录。"))
+            return ("叮～刚重置过啦！", "追踪站观测到 \(at)有一次全员重置落地" + (n > 1 ? "，\(n) 家印证。" : "，目前仅 1 家记录。"))
         case .excited:
+            // An announcement with a clock says when; one without only says "again".
+            if let timed = targets.first(where: { $0["kind"].string == "promised_reset" && $0["state"].string == "upcoming" }),
+               let focus = timed["target_at"].date ?? timed["open_at"].date {
+                return ("公告了落地时间，按钮已就位！",
+                        "\(timed["label"].string ?? "已公告的重置")：预计 \(Fmt.moment(focus, now: now))（\(Fmt.countdown(to: focus, now: now))）；下面的 48 小时中位 \(pct) 是站点另算的。")
+            }
             if !forecast["promises"].array.isEmpty {
                 return ("站内挂着承诺，按钮已就位！", "已承诺还会再重置一次，但没给时间；48 小时中位 \(pct)。")
             }
@@ -289,6 +312,20 @@ private struct TiboHeroCard: View {
 
 private struct EnsembleCard: View {
     let ensemble: JSON
+    let rows: [JSON]
+
+    /// 「只有 1 家在线」比一个看似精确的区间更诚实：区间退化成了单点。
+    private var coverage: String? {
+        let used = Set(ensemble["sources_used"].array.compactMap { $0.string })
+        let missing = rows.filter { !used.contains($0["source"].string ?? "") }
+        guard !rows.isEmpty, !missing.isEmpty else { return nil }
+        let names = missing.map { row -> String in
+            let name = ForecastCopy.source(row["source"].string)
+            let why = row["reason"].string.map { "（" + Catalog.reason($0) + "）" } ?? ""
+            return name + why
+        }
+        return "当前只有 \(used.count)/\(rows.count) 家参与合成：" + names.joined(separator: "、") + " 未参与。"
+    }
 
     var body: some View {
         let horizons = ensemble["horizons"].object
@@ -299,6 +336,10 @@ private struct EnsembleCard: View {
             }
             ForEach(["24h", "48h"], id: \.self) { key in
                 if let band = horizons[key] { BandRow(horizon: key, band: band) }
+            }
+            if let coverage {
+                Text(coverage).font(.system(size: 10.5)).themeForeground(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             Text("区间只由各站公布的数值构成；站内未公布的模型字段不参与合成，只在下方各站口径里列出。")
                 .font(.system(size: 10)).themeForeground(.tertiary)
@@ -385,8 +426,11 @@ private struct PromiseCard: View {
     var body: some View {
         let tone = ForecastTone(theme: theme)
         if !promises.isEmpty {
+            let unclocked = promises.filter { !Self.isClocked($0) }.count
             Card(tint: tone.warn) {
-                QSectionTitle(symbol: "hand.raised.fill", text: "站内已挂承诺", trailing: "\(promises.count) 条 · 无兑现时间", tint: tone.warn)
+                QSectionTitle(symbol: "hand.raised.fill", text: "站内已挂承诺",
+                              trailing: "\(promises.count) 条" + (unclocked == promises.count ? " · 无兑现时间" : (unclocked == 0 ? " · 已给时间" : "")),
+                              tint: tone.warn)
                 ForEach(Array(promises.enumerated()), id: \ .offset) { _, item in
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(alignment: .center, spacing: 6) {
@@ -403,7 +447,9 @@ private struct PromiseCard: View {
                                     .font(.system(size: 11, design: .rounded)).monospacedDigit().themeForeground(.secondary)
                             }
                         }
-                        Text(ForecastCopy.promise(item["label"].string))
+                        Text(Self.isClocked(item)
+                             ? "已承诺并给了时间 · " + (item["label"].string ?? "见下方倒计时")
+                             : ForecastCopy.promise(item["label"].string))
                             .font(.system(size: 11)).themeForeground(.secondary)
                         if let url = item["url"].string, let quote = item["quote"].string {
                             Button {
@@ -417,10 +463,17 @@ private struct PromiseCard: View {
                     }
                     .padding(.vertical, 3)
                 }
-                Text("承诺只说明「会再重置一次」，没给时间时不做倒计时。")
-                    .font(.system(size: 10)).themeForeground(.tertiary)
+                if unclocked > 0 {
+                    Text("承诺只说明「会再重置一次」，没给时间时不做倒计时。")
+                        .font(.system(size: 10)).themeForeground(.tertiary)
+                }
             }
         }
+    }
+
+    /// 站点给了可机读的窗口，才有倒计时可看。
+    static func isClocked(_ item: JSON) -> Bool {
+        item["has_clock"].bool == true && (item["close_at"].date != nil || item["target_at"].date != nil)
     }
 }
 
@@ -461,6 +514,11 @@ private struct CountdownRow: View {
                 if let close, target["precision"].string == "window" {
                     Text((open.map { Fmt.moment($0, now: now) + " → " } ?? "") + Fmt.moment(close, now: now) + " 北京时间")
                         .font(.system(size: 11)).themeForeground(.secondary)
+                    if let focus = target["target_at"].date {
+                        Text("站点给的时间点：\(Fmt.moment(focus, now: now))")
+                            .font(.system(size: 10.5)).themeForeground(.tertiary)
+                            .help("站点按「\(ForecastCopy.zone(target["time_zone"].string))」说的时间，已换算成北京时间")
+                    }
                 }
                 if let url = target["url"].string, let quote = target["quote"].string {
                     Button {
@@ -529,12 +587,17 @@ private struct SourceRow: View {
     var body: some View {
         let tone = ForecastTone(theme: theme)
         let failed = (row["status"].string ?? "") == "error"
+        let stale = (row["status"].string ?? "") == "stale"
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(row["name"].string ?? row["source"].string ?? "")
                     .font(.system(size: 12, weight: .medium))
                 if failed {
                     Text(Catalog.reason(row["reason"].string)).font(.system(size: 11)).foregroundStyle(tone.bad).lineLimit(2)
+                } else if stale {
+                    // The last good reading is kept (and weighted by its age) after a failed refresh.
+                    Text("旧值 · 最近一次抓取失败：" + Catalog.reason(row["reason"].string))
+                        .font(.system(size: 11)).foregroundStyle(tone.warn).lineLimit(2)
                 }
                 Spacer(minLength: 6)
                 if !failed {
@@ -542,6 +605,9 @@ private struct SourceRow: View {
                         .font(theme.number(13)).monospacedDigit()
                         .foregroundStyle(theme.figure(theme.accent))
                 }
+            }
+            if failed || stale, let retry = ForecastCopy.retry(row["health"], now: now) {
+                Text(retry).font(.system(size: 10)).themeForeground(.tertiary)
             }
             if !failed {
                 Text(details(row)).font(.system(size: 11)).themeForeground(.secondary)
@@ -616,7 +682,7 @@ private struct HistoryCard: View {
                 withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
             } label: {
                 HStack {
-                    QSectionTitle(symbol: "checkmark.seal.fill", text: "已验证重置记录",
+                    QSectionTitle(symbol: "checkmark.seal.fill", text: "重置记录",
                                   trailing: events.isEmpty ? nil : (expanded ? "收起" : "\(events.count) 条 · 展开"))
                     Image(systemName: expanded ? "chevron.up" : "chevron.down")
                         .font(.system(size: 9, weight: .semibold)).themeForeground(.tertiary)
@@ -652,9 +718,14 @@ private struct HistoryRow: View {
                 Text(event["summary"].string ?? event["kind"].string ?? "")
                     .font(theme.font(12, weight: .medium)).themeForeground().lineLimit(2)
                 HStack(spacing: 6) {
-                    if event["kind"].string == "reset" { TiboFace(mood: .celebrate, size: 14) }
+                    let landed = ForecastLanding.landed.contains(event["landing"].string ?? "")
+                    if event["kind"].string == "reset" { TiboFace(mood: landed ? .celebrate : .waiting, size: 14) }
                     Text(ForecastCopy.kind(event["kind"].string)).font(theme.font(10, weight: .semibold))
                         .foregroundStyle(kindTint(event["kind"].string))
+                    // An announcement is not a landing: say which this record is.
+                    if let state = ForecastCopy.landing(event["landing"].string) {
+                        Text(state).font(theme.font(10, weight: .medium)).foregroundStyle(landed ? tone.good : tone.warn)
+                    }
                     if event["scope"].string == "global" { Text("全员").font(theme.font(10, weight: .medium)).themeForeground(.secondary) }
                     let sources = event["sources"].array.count
                     if sources > 1 { Text("\(sources) 家印证").font(theme.font(10, weight: .medium)).foregroundStyle(tone.good) }
@@ -677,6 +748,182 @@ private struct HistoryRow: View {
         case "reset": return ForecastTone(theme: theme).good
         case "banked", "credits": return ForecastTone(theme: theme).special
         case "limits": return ForecastTone(theme: theme).warn
+        default: return .secondary
+        }
+    }
+}
+
+// MARK: - Other vendors' reset news
+
+private struct NewsFilter: Identifiable, Hashable {
+    let id: String
+    let title: String
+}
+
+/// 其他厂商（目前是 Claude）的重置公告，来自公开追踪站：是新闻，不是预测，也不会触发通知。
+private struct NewsCard: View {
+    let news: JSON
+    /// 账户里还握着重置卡的来源，放在新闻上方作对照。
+    let reserves: [Source]
+    let now: Date
+    @Environment(\.panelTheme) private var theme
+    @State private var filter = NewsFilter(id: "all", title: "全部")
+    @State private var expanded = false
+    private static let collapsed = 4
+
+    var body: some View {
+        let events = news["events"].array
+        let providers = news["providers"].object
+        let feeds = news["feeds"].array
+        let ids = providers.keys.sorted()
+        let filters = [NewsFilter(id: "all", title: "全部")] + ids.map { NewsFilter(id: $0, title: ForecastCopy.provider($0)) }
+        let shown = events.filter { filter.id == "all" || $0["provider"].string == filter.id }
+        Card {
+            QSectionTitle(symbol: "newspaper.fill", text: "其他厂商重置新闻", trailing: events.isEmpty ? nil : "\(shown.count) 条")
+            if !reserves.isEmpty { reserveStrip }
+            if ids.count > 1 {
+                PillTabs(items: filters, title: { $0.title }, selection: $filter, small: true)
+            }
+            ForEach(ids.filter { filter.id == "all" || $0 == filter.id }, id: \.self) { id in
+                providerLine(id, providers[id] ?? .null)
+            }
+            if shown.isEmpty {
+                Text(emptyText(feeds)).font(.system(size: 11)).themeForeground(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(Array(shown.prefix(expanded ? 12 : Self.collapsed).enumerated()), id: \.offset) { _, event in
+                NewsRow(event: event, showProvider: filter.id == "all" && ids.count > 1, now: now)
+            }
+            if shown.count > Self.collapsed {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
+                } label: {
+                    Text(expanded ? "收起" : "展开全部 \(min(shown.count, 12)) 条")
+                        .font(theme.font(11, weight: .medium)).foregroundStyle(ForecastTone(theme: theme).link)
+                }
+                .buttonStyle(.plain)
+            }
+            footer(feeds)
+        }
+    }
+
+    private var reserveStrip: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("你手里的重置卡").font(theme.font(10, weight: .semibold)).themeForeground(.tertiary)
+            ForEach(reserves) { source in
+                let cards = source.metric("reset_cards")?.value
+                let next = cards?["cards"].array.compactMap { $0["expires_at"].date }.filter { $0 > now }.min()
+                    ?? cards?["next_known_expiry"].date
+                InfoRow(symbol: "ticket", title: source.displayName, value: "\(reserveCount(source)) 张",
+                        detail: next.map { "最早 \(Fmt.moment($0, now: now)) 到期" })
+            }
+        }
+    }
+
+    private func providerLine(_ id: String, _ row: JSON) -> some View {
+        var parts: [String] = []
+        if let at = row["last_reset_at"].date { parts.append("上次全员重置 " + Fmt.ago(at, now: now)) }
+        else if (row["resets"].double ?? 0) == 0 { parts.append("暂无全员重置记录") }
+        if let at = row["last_banked_at"].date { parts.append("上次发放重置卡 " + Fmt.ago(at, now: now)) }
+        return HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(ForecastCopy.provider(id)).font(theme.font(11.5, weight: .semibold)).themeForeground()
+            Text(parts.joined(separator: " · ")).font(.system(size: 11)).themeForeground(.secondary)
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func emptyText(_ feeds: [JSON]) -> String {
+        let broken = feeds.filter { $0["status"].string == "error" }
+        guard !broken.isEmpty else { return "新闻源还没有记录。" }
+        return broken.map { ForecastCopy.feed($0["source"].string) + "暂时读不到：" + Catalog.reason($0["reason"].string) }
+            .joined(separator: "；")
+    }
+
+    @ViewBuilder private func footer(_ feeds: [JSON]) -> some View {
+        let tone = ForecastTone(theme: theme)
+        ForEach(Array(feeds.enumerated()), id: \.offset) { _, feed in
+            let status = feed["status"].string ?? "error"
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(ForecastCopy.feed(feed["source"].string)).font(.system(size: 10, weight: .medium))
+                    .padding(.horizontal, 5).padding(.vertical, 2)
+                    .background(Capsule().fill(tone.chip)).themeForeground(.secondary)
+                Group {
+                    if status == "available", let at = feed["observed_at"].date {
+                        Text(Fmt.ago(at, now: now) + "更新")
+                    } else {
+                        Text((status == "stale" ? "旧数据 · " : "读取失败 · ") + Catalog.reason(feed["reason"].string)
+                             + (ForecastCopy.retry(feed["health"], now: now).map { " · " + $0 } ?? ""))
+                            .foregroundStyle(status == "stale" ? tone.warn : tone.bad)
+                    }
+                }
+                .font(.system(size: 10)).lineLimit(2)
+                Spacer(minLength: 0)
+                if let site = feed["site"].string, let url = URL(string: site) {
+                    Button { NSWorkspace.shared.open(url) } label: {
+                        Text("原站").font(.system(size: 10)).foregroundStyle(tone.link)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        Text("第三方整理的公开公告，不是官方发布；只读公开页面，不上传任何本机数据。摘要为来源原文。")
+            .font(.system(size: 10)).themeForeground(.tertiary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+private struct NewsRow: View {
+    let event: JSON
+    let showProvider: Bool
+    let now: Date
+    @Environment(\.panelTheme) private var theme
+
+    var body: some View {
+        let tone = ForecastTone(theme: theme)
+        let at = event["announced_at"].date
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(at.map { Fmt.day($0, now: now) + " " + Fmt.time($0) } ?? "—")
+                .font(.system(size: 10, weight: .medium, design: theme.numberDesign))
+                .monospacedDigit().themeForeground(.tertiary).lineLimit(1)
+                .frame(width: 90, alignment: .leading)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(event["summary"].string ?? ForecastCopy.newsKind(event["kind"].string))
+                    .font(theme.font(12, weight: .medium)).themeForeground().lineLimit(4)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 6) {
+                    if showProvider {
+                        Text(ForecastCopy.provider(event["provider"].string)).font(theme.font(10, weight: .semibold))
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(Capsule().fill(tone.chip)).themeForeground(.secondary)
+                    }
+                    Text(ForecastCopy.newsKind(event["kind"].string)).font(theme.font(10, weight: .semibold))
+                        .foregroundStyle(kindTint(event["kind"].string))
+                    if let scope = ForecastCopy.newsScope(event["scope"].string) {
+                        Text(scope).font(theme.font(10, weight: .medium)).themeForeground(.secondary)
+                    }
+                    if let until = event["usable_until"].date {
+                        Text(until > now ? "可用至 " + Fmt.moment(until, now: now) : "已过期")
+                            .font(theme.font(10, weight: .medium))
+                            .foregroundStyle(until > now ? tone.good : Color.secondary)
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+            if let url = event["url"].string.flatMap(URL.init(string:)) {
+                Button { NSWorkspace.shared.open(url) } label: {
+                    Image(systemName: "arrow.up.right.square").font(.system(size: 11, weight: .medium))
+                }
+                .buttonStyle(.plain).foregroundStyle(tone.link)
+            }
+        }
+        .padding(.vertical, 3)
+    }
+
+    private func kindTint(_ kind: String?) -> Color {
+        switch kind {
+        case "reset": return ForecastTone(theme: theme).good
+        case "banked": return ForecastTone(theme: theme).special
+        case "policy": return ForecastTone(theme: theme).warn
         default: return .secondary
         }
     }
@@ -781,5 +1028,30 @@ private struct LandingCard: View {
     private static func hours(_ seconds: Double?) -> String {
         guard let seconds else { return "—" }
         return String(format: "%.1f 小时", seconds / 3600)
+    }
+}
+
+/// 落地校验与手动公告平时收起，点开才读取本机记录。
+private struct LandingDisclosure: View {
+    let now: Date
+    @State private var expanded = false
+
+    var body: some View {
+        if expanded {
+            LandingCard(now: now)
+        } else {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { expanded = true }
+            } label: {
+                Card {
+                    HStack {
+                        QSectionTitle(symbol: "checkmark.seal", text: "落地校验与手动公告", trailing: "展开")
+                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)).themeForeground(.tertiary)
+                    }
+                    .contentShape(Rectangle())
+                }
+            }
+            .buttonStyle(.plain)
+        }
     }
 }

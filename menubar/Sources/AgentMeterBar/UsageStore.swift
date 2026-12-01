@@ -96,6 +96,14 @@ final class UsageStore {
             Task { await pushPreferences(); await fetch(force: true) }
         }
     }
+    /// Other vendors' reset announcements (read from a public tracker) follow the forecast switch
+    /// and can also be turned off on their own.
+    var forecastNewsEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(forecastNewsEnabled, forKey: "forecastNewsEnabled")
+            Task { await pushPreferences(); await fetch(force: true) }
+        }
+    }
     /// Low-resource mode (E4): the backend triples its snapshot cache TTL and
     /// skips the ledgers listed in `skipLedgersLowResource`.
     var lowResourceMode: Bool {
@@ -184,6 +192,7 @@ final class UsageStore {
         notificationsEnabled = d.object(forKey: "notificationsEnabled") as? Bool ?? true
         claudeEnabled = d.object(forKey: "claudeEnabled") as? Bool ?? true
         forecastEnabled = d.object(forKey: "forecastEnabled") as? Bool ?? true
+        forecastNewsEnabled = d.object(forKey: "forecastNewsEnabled") as? Bool ?? true
         // Claiming stopped being a setting: the old switch and daily time are
         // forgotten rather than left behind in preferences.
         for stale in ["autoClaimEnabled", "claimTime"] where d.object(forKey: stale) != nil {
@@ -841,6 +850,7 @@ final class UsageStore {
         var off: [String] = []
         if !claudeEnabled { off.append("claude") }
         if !forecastEnabled { off.append("reset_forecast") }
+        if !forecastNewsEnabled { off.append("reset_news") }
         do {
             try await client.putPreferences(disabled: off, lowResource: lowResourceMode,
                                             skipLedgers: skipLedgersLowResource)
