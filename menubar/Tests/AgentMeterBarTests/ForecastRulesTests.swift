@@ -112,6 +112,8 @@ final class ForecastRulesTests: XCTestCase {
         XCTAssertEqual(ForecastCopy.newsKind("banked"), "重置卡")
         XCTAssertEqual(ForecastCopy.newsKind("limit_change"), "limit_change")
         XCTAssertEqual(ForecastCopy.newsScope("paid plans"), "付费套餐")
+        XCTAssertEqual(ForecastCopy.newsScope("affected users"), "受影响用户")
+        XCTAssertEqual(ForecastCopy.newsScope("Pro, Max + Team"), "Pro, Max + Team")
         XCTAssertEqual(ForecastCopy.provider("claude"), "Claude")
         XCTAssertEqual(ForecastCopy.provider("gemini"), "Gemini")
         XCTAssertEqual(ForecastCopy.zone("America/Los_Angeles"), "太平洋时间")

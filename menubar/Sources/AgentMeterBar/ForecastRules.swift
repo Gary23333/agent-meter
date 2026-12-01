@@ -60,6 +60,7 @@ extension ForecastCopy {
         switch scope {
         case "all": return "全员"
         case "paid plans": return "付费套餐"
+        case "affected users": return "受影响用户"
         case .some(let v) where !v.isEmpty: return v
         default: return nil
         }
