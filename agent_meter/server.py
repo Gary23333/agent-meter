@@ -15,7 +15,7 @@ MAX_PET_BODY = 4 * 1024
 # A decrypted sync payload from another device travels over loopback only.
 MAX_SYNC_BODY = 8 * 1024 * 1024
 # Sources the app may switch off at runtime.
-TOGGLEABLE = {"claude", "codex", "kimi", "qoder", "minimax_code", "deepseek_api", "dreamina", "minimax_design", "workbuddy", "trae_cn", "reset_forecast"}
+TOGGLEABLE = {"claude", "codex", "kimi", "qoder", "minimax_code", "deepseek_api", "dreamina", "minimax_design", "workbuddy", "trae_cn", "reset_forecast", "reset_news"}
 # Accounts whose daily rewards the claim endpoints accept (agent_meter/rewards.py).
 CLAIMABLE = {"trae_cn", "workbuddy", "qoder", "minimax_code"}
 

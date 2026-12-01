@@ -1,5 +1,13 @@
 # Agent 用量菜单栏应用共享知识
 
+2026-12-02 v0.13.7 重置预测重构 + Claude 重置卡 + 其他厂商重置新闻：
+- **Claude 重置卡**（claude.ai「Limit resets」）：`agent_meter/claude_resets.py` 解析 `GET /api/organizations/{org}/usage?cedar_ember=1` 的 `cedar_ember.grants[]`，按 `resets_left` 展开成与 Codex 同形状的 `reset_cards`，所以提醒、滚动条、桌宠、集卡与同步自动覆盖。**契约只来自一份社区样本**（Claude-Usage-Tracker issue 358），块名是内部名可能改，字段全部可选、坏块只让该指标降级；**没有用真实账户验证过**。只有网页登录与桌面端会话两条路线能读，Claude Code 钥匙串 OAuth 路线读不到（账户卡显示「重置卡 未读取」）。当时线上有两类：2026-11-10 起的一次完整重置（用到 12-10 22:00 UTC）与 Fable 5.2 的 1–3 次 Fable 重置（到 2027-03-09 07:59 UTC）。
+- **重置预测修了三个真问题**（均在 2026-12-02 用真实数据确认）：① 历史在缓存里一直是空的（`default_fetchers(cache is None)` 只在没有缓存时抓历史，第二次联网刷新把它覆盖成空；Windows 端早有绕过的注释）；② codex-reset 的公告窗口读错——`official_signal.at` 是帖子发布时间却被当成窗口终点，「明天下午 4 点太平洋时间」被显示成「已过 · 等待落地」，真正的窗口在 `official_signal.window`（`start_at/end_at/target_at/target_kind/time_zone`）；③ 修好历史后，预告帖会被当成「已落地」（历史里 `kind=reset` 多数是预告），所以事件新增 `landing`，只有站点自己标 `observed/verified` 才算落地。另：`_percent` 按数值大小猜单位（公布 1% 会变 100%）已改成逐字段显式。
+- **逐站状态**：缓存 schema 2，每站独立退避（5/10/20/40 分钟，封顶到刷新间隔），失败保留最近读数为 `stale`，到期站点并行抓。**当时三个追踪站里 willreset.com 持续 HTTP 502、codexreset.org 连接被重置（至少自 11-19 起），实际只有 codex-reset.com 在线**，预测区间事实上是单点，界面会写「只有 N/M 家参与合成」。
+- **其他厂商重置新闻**：`agent_meter/reset_news.py`，来源是公开追踪站 claude-resets.com 的 `/api/resets`（Claude 的重置、重置卡发放、限额调整；Codex 不重复）。**该域名没有被抓取代理验证过（WebFetch 拒绝），契约只看过响应开头一段**，适配器按已见字段宽容解析、变了只让新闻源降级。预测页新增「其他厂商重置新闻」卡（含「你手里的重置卡」对照）、「落地校验与手动公告」折叠卡（此前该卡写好了却从未挂上界面）、各站口径里的旧值 / 连续失败提示。开关：菜单「其他厂商重置新闻」，或配置 `enable_reset_news`。
+- 开发辅助：Swift 6.4 的 `swift build` 把产物放在 `menubar/.build/out/Products/Debug`，可执行文件没有指向 Sparkle.framework 的 rpath，直接运行会 dyld 报错；复制一份可执行文件，`install_name_tool -add_rpath @executable_path` 并 `codesign --force --sign -` 后与 Sparkle.framework 放在一起，就能跑 `--preview`。
+- 测试：Python 1193、Swift 新增 23 项（`ForecastRulesTests.swift`）；共享夹具 `tests/fixtures/pet_reminder_parity.json` 的历史事件加了 `landing`，桌宠与通知两端按同一规则对齐。详见[后端 API 文档](../backend-api.md)「2026-12 重构」与「Claude 重置卡」两节。
+
 2026-11-24 v0.13.1：账户相关视图读 `UsageStore.displaySnapshot`，即 `SyncMerge.merged(snapshot, history:)` 把 `/v1/sync/history` 的 `remote_quota` 与 `accounts` 折进快照：同账户窗口取较新读数，事实只补本机缺的；仅远端可读的账户接管同服务的「未接入」来源或新增 `provider#N` 来源，超过 1 小时为 `stale`。账户页不再显示来源设备；低额度通知仍只看本机 `snapshot`。
 
 2026-11-24 v0.13.0：同步额度不再要求 `window` 字段——`sync_payload.window_id` 依次取窗口名、`{duration, unit}`、`window_minutes`，最后为 `all`，Swift `AccountsView.syncWindowID` 必须与之一致；额度行带 `provider`。无账号标识的账户由 `sync_store.resolve_accounts` 按重置时间（容差 10 分钟）与用量走势匹配同服务账户，匹配不上的改用 `provider~设备前缀` 独立成卡；两个不同的哈希账户永不合并。同一设备同一服务有多个无标识登录时不上传该服务额度。Windows 同步此前上传的是未投影的原始结果（空数据），已修复。

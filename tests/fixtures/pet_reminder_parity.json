@@ -914,6 +914,7 @@
         {
          "post_id": "p-9",
          "kind": "reset",
+         "landing": "observed",
          "announced_at": {
           "epoch_seconds": 1759892000,
           "utc": "2025-10-08T02:53:20+00:00",

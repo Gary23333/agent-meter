@@ -365,6 +365,30 @@ Design 读取 `next_credit_refresh_time`；原 `reset_time` 中的 membership_cr
 
 预测类两个指标不计入应用覆盖矩阵（`COVERAGE_METRICS` 排除），否则每个应用都会凭空多出两项"缺失"。`verify` 对每条区间、中位数、分歧标签、去重与倒计时状态做独立重算，共 33 项。
 
+### 2026-12 重构：公告窗口、落地判定、逐站状态与其他厂商新闻
+
+模块拆分：`reset_forecast.py` 只做编排与缓存；站点适配器在 `forecast_sites.py`，合成在 `forecast_pool.py`，倒计时在 `forecast_targets.py`，事件与落地规则在 `forecast_history.py`，其他厂商新闻在 `reset_news.py`。旧模块里的公开名字（`collect_reset_forecast`、`combine`、`default_fetchers`、`SOURCES`……）保持不变。
+
+- **单位显式**：站点的「已公布的百分数」与「0–1 的模型占比」分别走 `_percent` / `_fraction`，不再靠数值大小猜。此前公布值恰为 1（即 1%）会被读成 100%。越界值（<0、>100、NaN、布尔）一律丢弃而不是透传。
+- **公告窗口取自站点的信号窗口**：Tibo Radar 的 `official_signal.window` 带 `start_at`（公告时刻）、`end_at`、`target_at`、`target_kind`、`time_zone`。此前适配器把信号顶层的 `at`（帖子自己的发布时间）当成窗口终点，于是「明天下午 4 点太平洋时间」的公告被显示成「已过 · 等待落地」。现在 `promise` / `countdown targets` 带 `target_at`（站点说的时间点）、`band_basis`、`time_zone`、`signal{type,tier,score}`、`post_id`；`target_kind == "center"` 时窗口按目标点前后对称展开（`band_basis=target_center_symmetric`），`open_at` 是窗口开启时刻而不是公告时刻。倒计时目标新增 `seconds_remaining_target`。没有窗口的信号只算无时间承诺（`has_clock=false`），不造窗口。
+- **公告窗口过去 12 小时仍没落地就不再显示**；若该帖子已在历史里被标为落地（按帖子 ID 对应），倒计时当场退役。常见公告时段只在站点时区是 UTC 时按小时滚动，其他时区只显示文字。
+- **落地与公告分开**：历史事件新增 `landing`（`observed` 站点观测到 / `verified` 核实档案 / `pending` 预告待验证 / `unknown` 站点没说）与 `reset_kind`（`hard` / `banked`）。只有 `observed` / `verified` 的 `kind=reset` 且置信 high/medium 才算「已落地」，桌宠、系统通知与落地账本共用 `forecast_history.recent_landing`；排在它前面的预告或重置卡帖子不会遮住它。同一帖子被多站报告时取最强证据。此前「明天下午 4 点重置」这类预告在历史恢复后会被当成已落地并触发庆祝与通知。
+- **逐站状态与退避**：缓存升到 schema 2（`.runtime/reset-forecast.json`，每站一份：最近一次成功读数、失败次数、下次尝试时间、历史），读到旧布局会转换而不是丢弃。失败的站按 5、10、20、40 分钟退避、封顶到正常刷新间隔，健康的站不会被一起重抓；失败后保留最近一次成功读数并标 `status=stale`（按其年龄降权，超过 48 小时才变为错误），不再整站消失。每行带 `health{failures,last_ok_at,last_attempt_at,next_try_at,last_error}` 与我们自己的 `observed_at`。到期的站点并行抓取。
+- **历史不再被刷新清空**：此前 `default_fetchers(cache is None)` 只在没有缓存时才抓历史，第二次联网刷新会把缓存里的历史覆盖成空，「重置记录」长期为空。现在历史随各站刷新一起抓，抓取失败时保留已有历史。
+- **codex-reset 的实时警报**：`latest_alert` 不再覆盖 `last_reset`（它是对一次已公告重置的观察，不是已发生的重置），单独放在行的 `alert` 里。
+- **合成**：下限加权中位数的定义不变，只给累计权重加了浮点容差；`ensemble.median_rule="lower_weighted_median"`。全部站点读数过旧时，指标状态 `error`、原因 `forecast_source_stale`。
+- **其他厂商重置新闻**：`reset_forecast.news = {basis, events[], providers{}, feeds[]}`，来源是公开追踪站 claude-resets.com 的目录（`/api/resets`），读取节奏与预测相同，失败不影响预测。事件 `{id: "<provider>:<post>", provider, kind(reset|banked|policy|原词), reset_type, announced_at, usable_until, scope, summary, url, verification, sources}`；Codex 已有专门来源，不在新闻里重复。`providers` 给出每家的重置次数与最近一次全员重置 / 重置卡发放时间。这是新闻，不是预测：不写 `reset_time`、不触发通知、不发送任何本机数据。开关：配置 `enable_reset_news`，或应用的 `PUT /v1/preferences` 里 `disabled_sources` 含 `reset_news`。
+- `verify` 对新闻（去重、排序、不重复自有来源、链接 https）、窗口（目标点落在窗口内）和落地词汇各加了检查。
+
+## Claude 重置卡（limit resets，schema 6）
+
+claude.ai「设置 › 用量 › Limit resets」里的存量重置，在额度卡片里作为 `reset_cards` 指标展示。Anthropic 没有公开文档；字段来自社区一份样本（Claude-Usage-Tracker issue 358，2026-11）：`GET /api/organizations/{org}/usage?cedar_ember=1` 才会返回 `cedar_ember` 块，不带参数时该键为 null。块名是内部名、可能改名，所以全部字段可选，格式变化只影响这一个指标，不影响额度窗口。
+
+- 只有网页登录与 Claude 桌面端会话两条路线会带 `?cedar_ember=1`；Claude Code 钥匙串 OAuth 路线读不到，指标为 `not_connected`、原因 `claude_reset_cards_need_web_session`，账户卡片显示「重置卡 未读取」而不是静默没有。服务器拒绝该参数（400 / 404 / 422）时自动改用不带参数的地址重试，指标为 `not_provided` / `claude_reset_cards_param_rejected`。
+- 每个 `grants[]` 按 `resets_left` 展开成同样多张卡，形状与 Codex 的重置卡一致：`available_count`、`cards[]{status, reset_type, granted_at, expires_at, expiration_state}`、`next_known_expiry`、`details_state`；Claude 另带 `grant_id`、`label`、`clears[]`、`usable_now`、`use_requires_limit`、`gives_back_weekly`、`unavailable_reason`，指标级有 `usable_now_count`、`upcoming[]`（还没开始的授予）、`eligible`、`at_limit`、`cooldown_until`、`paused`、`expired_grants`、`skipped_grants`。卡片按到期时间排序，最多保留 24 张，`available_count` 仍是精确值。
+- 已用完（`resets_left=0`）、已过期（`ends_at` 已过，未用的会作废）、尚未开始的授予不计入张数。一张暂停或被阻塞的卡仍算持有（会作废），但不计入 `usable_now_count`。没有任何授予是真实的 0 张，不是缺失；`cedar_ember` 为 null 才是「没返回」（`not_provided` / `claude_reset_cards_not_returned`）。块里的授予全部读不懂才算契约变化（`error` / `unsupported_claude_reset_contract`，来源状态 `partial`）。
+- 因为形状与 Codex 一致，到期提醒（3 天 / 24 小时）、菜单栏滚动、桌宠提醒、集卡的「用掉 / 作废」记账和多设备同步都自动覆盖 Claude，无需额外代码。
+
 
 ## 2026年10月30日 价格预览与人民币展示
 

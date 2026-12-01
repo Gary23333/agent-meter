@@ -17,6 +17,7 @@ root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root))
 from agent_meter import collection as coll
 from agent_meter.applications import application_usage
+from agent_meter.claude_resets import normalize_reset_cards
 from agent_meter.collector import coverage_matrix, coverage_summary
 from agent_meter.model import SCHEMA_VERSION, metric, source, timestamp
 from agent_meter.prices import estimate_daily_cost, estimate_source_cost, load_prices
@@ -161,6 +162,16 @@ claude["metrics"]["quota"] = metric([
      "resets_at": timestamp(now + 4200)},
     {"bucket": "limit7d", "window_minutes": 10080, "used_percent": 61, "remaining_percent": 39,
      "resets_at": timestamp(now + 4 * 86400)}])
+claude["metrics"]["reset_cards"] = metric(normalize_reset_cards({
+    "eligible": True, "at_limit": False, "grants": [
+        {"id": "demo-full", "label": "演示：一次完整重置", "type": "full", "resets_total": 1, "resets_left": 1,
+         "starts_at": datetime.fromtimestamp(now - 20 * 86400, ZoneInfo("UTC")).isoformat(),
+         "ends_at": datetime.fromtimestamp(now + 8 * 86400, ZoneInfo("UTC")).isoformat(),
+         "clears": ["five_hour", "seven_day"], "usable_now": True, "use_requires_limit": False},
+        {"id": "demo-fable", "label": "演示：Fable 重置", "type": "fable", "resets_total": 3, "resets_left": 2,
+         "starts_at": datetime.fromtimestamp(now - 22 * 86400, ZoneInfo("UTC")).isoformat(),
+         "ends_at": datetime.fromtimestamp(now + 96 * 86400, ZoneInfo("UTC")).isoformat(),
+         "clears": ["five_hour"], "usable_now": True, "use_requires_limit": False, "gives_back_weekly": True}]}, now))
 
 antigravity = by_id["antigravity"]
 antigravity["account_label"] = "演示"
@@ -196,33 +207,68 @@ def band(values):
     return {"min": nums[0], "max": nums[-1], "spread": nums[-1] - nums[0], "n": len(nums),
             "weighted_median": nums[len(nums) // 2], "agreement": "close" if nums[-1] - nums[0] <= 10 else "split",
             "values": [{"source": s, "percent": v, "basis": "published_answer"} for s, v in values]}
-def site(key, name, h24, h48, confidence, weight, median_gap):
-    return {"source": key, "name": name, "status": "available", "updated_at": timestamp(now - 600),
-            "raw_24h": h24, "raw_48h": h48, "headline_24h": h24, "headline_48h": h48, "weight": weight,
-            "model_version": "demo", "self_reported": {"confidence": confidence, "note": "演示数据，非真实预测。"},
-            "cadence": {"median_gap_days": median_gap, "longest_gap_days": 14}}
-def event(post, kind, hours_ago, summary, n):
+def site(key, name, h24, h48, confidence, weight, median_gap, status="available", reason=None, failures=0):
+    row = {"source": key, "name": name, "status": status, "reason": reason, "updated_at": timestamp(now - 600),
+           "raw_24h": h24, "raw_48h": h48, "headline_24h": h24, "headline_48h": h48, "weight": weight,
+           "model_version": "demo", "self_reported": {"confidence": confidence, "note": "演示数据，非真实预测。"},
+           "cadence": {"median_gap_days": median_gap, "longest_gap_days": 14},
+           "health": {"failures": failures, "last_error": reason, "next_try_at": timestamp(now + 1500) if failures else None}}
+    if status == "stale":
+        row["updated_at"] = timestamp(now - 7 * 3600)
+    return row
+def event(post, kind, hours_ago, summary, n, landing="unknown"):
     return {"post_id": post, "kind": kind, "announced_at": timestamp(now - hours_ago * 3600), "scope": "global",
-            "confidence": "high", "summary": summary, "sources": ["willreset", "codex_reset"][:n]}
+            "confidence": "high", "landing": landing, "summary": summary, "sources": ["willreset", "codex_reset"][:n]}
+def news(post, kind, days_ago, summary, scope="all", usable_days=None, provider="claude"):
+    return {"id": provider + ":" + post, "post_id": post, "provider": provider, "kind": kind, "reset_type": None,
+            "announced_at": timestamp(now - days_ago * 86400), "scope": scope, "summary": summary, "url": None,
+            "verification": "curated", "sources": ["claude_resets"],
+            "usable_until": timestamp(now + usable_days * 86400) if usable_days else None}
+target = now + int(4.5 * 3600)
+promise = {"source": "codex_reset", "name": "Tibo Radar", "label": "around 4 PM PT（演示）",
+           "quote": "演示：明天下午 4 点前后全员重置", "url": None, "at": timestamp(now - 13 * 3600),
+           "has_clock": True, "floor_percent": 93, "open_at": timestamp(target - 3600),
+           "close_at": timestamp(target + 3600), "target_at": timestamp(target), "target_kind": "center",
+           "time_zone": "America/Los_Angeles", "signal": {"type": "dated_commitment", "tier": "likely", "score": 93},
+           "basis": "third_party_announced_window"}
 forecast["metrics"]["reset_forecast"] = metric({
     "basis": "third_party_forecast", "cache_state": "fresh", "refresh_minutes": 45,
     "disclaimer": "第三方独立统计，与 OpenAI 无关；官方从未保证未来会重置，也不是你的账户周期时钟。",
-    "ensemble": {"status": "available", "n_sources": 3, "horizons": {
-        "24h": band([("willreset", 22), ("codex_reset", 28), ("codexreset_org", 31)]),
-        "48h": band([("willreset", 46), ("codex_reset", 52), ("codexreset_org", 58)])}},
-    "sources": [site("willreset", "Will Codex Reset", 22, 46, "medium", 0.40, 3.0),
+    "ensemble": {"status": "available", "n_sources": 2, "sources_used": ["willreset", "codex_reset"], "horizons": {
+        "24h": band([("willreset", 22), ("codex_reset", 28)]),
+        "48h": band([("willreset", 46), ("codex_reset", 52)])}},
+    "sources": [site("willreset", "Will Codex Reset", 22, 46, "medium", 0.35, 3.0, "stale", "http_502", 3),
                 site("codex_reset", "Tibo Radar", 28, 52, "low", 0.27, 4.3),
-                site("codexreset_org", "Codex Reset Monitor", 31, 58, "medium", 0.88, 3.5)],
-    "promises": [{"source": "willreset", "label": "Explicit future reset, no clock", "quote": "演示：下一次重置在路上",
-                  "at": timestamp(now - 5 * 3600), "floor_percent": 60, "has_clock": False}],
-    "history_events": [event("demo-4", "reset_preview", 5, "演示：预告还会再重置一次", 2),
-                       event("demo-3", "reset", 3 * 24, "演示：全员额度已重置", 2),
-                       event("demo-2", "banked", 6 * 24, "演示：重置卡发放到账", 1),
-                       event("demo-1", "reset", 9 * 24, "演示：全员额度已重置", 2)]})
-window_open = now + 9 * 3600
+                {"source": "codexreset_org", "name": "Codex Reset Monitor", "status": "error",
+                 "reason": "connection_failed", "updated_at": None,
+                 "health": {"failures": 6, "last_error": "connection_failed", "next_try_at": timestamp(now + 1800)}}],
+    "promises": [promise],
+    "history_events": [event("demo-5", "reset", 13, "演示：公告明天下午全员重置", 2, "pending"),
+                      event("demo-4", "credits", 2 * 24, "演示：重置卡发放到账", 1, "observed"),
+                      event("demo-3", "reset", 3 * 24, "演示：全员额度已重置", 2, "observed"),
+                      event("demo-1", "reset", 9 * 24, "演示：全员额度已重置", 2, "verified")],
+    "history_sources": ["codex_reset", "willreset"],
+    "news": {"basis": "third_party_announcements", "events": [
+        news("n5", "banked", 3, "演示：向 Pro、Max 与 Team 用户发放一次完整重置，到期前可用。", "paid plans", usable_days=8),
+        news("n4", "banked", 4, "演示：Fable 重置按付费时长发放 1–3 次，仅回补 Fable 的周用量。", "paid plans", usable_days=96),
+        news("n3", "reset", 18, "演示：修复一处额度计算问题后，为全体用户重置 5 小时与每周额度。"),
+        news("n2", "policy", 41, "演示：调整 Claude Code 每周额度，付费套餐的 5 小时额度翻倍。", "paid plans"),
+        news("n1", "reset", 63, "演示：周五例行重置，没有关联故障。")],
+        "providers": {"claude": {"name": "Claude", "product": "Claude Code", "account": "演示", "events": 5, "resets": 2,
+                                 "banked": 2, "last_reset_at": timestamp(now - 18 * 86400),
+                                 "last_banked_at": timestamp(now - 3 * 86400)}},
+        "feeds": [{"source": "claude_resets", "name": "Claude Resets", "site": "https://example.invalid/",
+                   "status": "available", "reason": None, "observed_at": timestamp(now - 900),
+                   "health": {"failures": 0}}]}})
 forecast["metrics"]["known_reset_countdown"] = metric({"basis": "third_party_forecast", "targets": [
+    {"kind": "promised_reset", "precision": "window", "label": "around 4 PM PT（演示）", "state": "upcoming",
+     "open_at": promise["open_at"], "close_at": promise["close_at"], "target_at": promise["target_at"],
+     "band_basis": "target_center_symmetric", "target_kind": "center", "time_zone": "America/Los_Angeles",
+     "sources": ["codex_reset"], "post_id": "demo-5", "quote": promise["quote"], "url": None,
+     "basis": "third_party_announced_window", "seconds_remaining_open": target - 3600 - now,
+     "seconds_remaining_close": target + 3600 - now, "seconds_remaining_target": target - now},
     {"kind": "typical_window", "precision": "window", "label": "公告常见时段 3 AM - 6 AM", "state": "upcoming",
-     "open_at": timestamp(window_open), "close_at": timestamp(window_open + 3 * 3600), "sources": ["codex_reset"]}]})
+     "open_at": timestamp(now + 9 * 3600), "close_at": timestamp(now + 12 * 3600), "sources": ["codex_reset"]}]})
 
 sources = [kimi, design, qoder, forecast] + ledgers
 

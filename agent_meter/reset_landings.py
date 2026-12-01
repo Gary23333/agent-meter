@@ -25,8 +25,9 @@ import math
 import time
 from pathlib import Path
 
+from .forecast_history import merge_history, recent_landing
+from .forecast_sites import _text
 from .model import SourceError, timestamp
-from .reset_forecast import _text, merge_history
 
 LANDINGS_NAME = "reset-forecast-landings.json"
 MANUAL_NAME = "reset-forecast-manual.json"
@@ -80,16 +81,8 @@ def _write_store(path, payload):
 # --------------------------------------------------------------------------- landing
 
 def detect_landing(forecast, now, within=LANDING_WINDOW_SECONDS):
-    # Mirrors pet.recent_landing verbatim so the pet and this ledger agree on
-    # what counts as a landing; pet.py is owned elsewhere and must not change.
-    events = forecast.get("history_events") if isinstance(forecast, dict) \
-        and isinstance(forecast.get("history_events"), list) else []
-    latest = events[0] if events and isinstance(events[0], dict) else None
-    if latest and latest.get("kind") == "reset" and latest.get("confidence") in ("high", "medium"):
-        at = _epoch(latest.get("announced_at"))
-        if at is not None and at <= now and now - at < within:
-            return latest
-    return None
+    """The reset the trackers saw take effect; the pet and the notifier use the same rule."""
+    return recent_landing(forecast, now, within)
 
 
 def forecast_snapshot(forecast, now):

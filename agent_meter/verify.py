@@ -12,7 +12,9 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .model import DISPLAY_ZONE, METRICS, SourceError, period_bounds, timestamp
+from .forecast_history import LANDED
 from .reset_forecast import SOURCES as FORECAST_SOURCES
+from .reset_news import OWN_SOURCES as NEWS_SKIPPED_PROVIDERS
 
 
 def reference_zcode(conn,start,end):
@@ -497,7 +499,7 @@ def verify_snapshot(snapshot,config,native_reference=None):
                     running,median=0.0,entries[-1][0]
                     for value,weight,_,_ in entries:
                         running+=weight/total
-                        if running>=0.5:
+                        if running>=0.5-1e-9:
                             median=value
                             break
                     check(prefix+".band",band["min"]==entries[0][0] and band["max"]==entries[-1][0])
@@ -511,7 +513,12 @@ def verify_snapshot(snapshot,config,native_reference=None):
                 events=forecast["history_events"]
                 ids=[event["post_id"] for event in events]
                 check("reset_forecast.history_dedup",len(ids)==len(set(ids)))
-                check("reset_forecast.history_sources_known",all(set(event["sources"])<=set(FORECAST_SOURCES) for event in events))
+                check("reset_forecast.history_sources_known",all(set(event["sources"])<=set(FORECAST_SOURCES)|{"manual"} for event in events))
+                # An announcement is not a landing: only the sites' own evidence makes one.
+                check("reset_forecast.history_landing_vocabulary",
+                      all(event.get("landing") in {"observed","verified","pending","unknown"} for event in events if "landing" in event))
+                check("reset_forecast.history_manual_never_lands",
+                      not any(event.get("landing") in LANDED for event in events if event.get("origin")=="manual"))
                 check("reset_forecast.no_tweet_bodies",not any("body" in event for event in events))
                 check("reset_forecast.history_order",[event["announced_at"]["epoch_seconds"] for event in events]==
                       sorted((event["announced_at"]["epoch_seconds"] for event in events),reverse=True))
@@ -525,6 +532,10 @@ def verify_snapshot(snapshot,config,native_reference=None):
                         check(prefix+".state",target["state"]==("no_clock" if target["kind"]=="promised_reset" else "label_only"))
                         continue
                     close,open_seconds=target.get("close_at"),target.get("open_at")
+                    if target.get("target_at") and close:
+                        check(prefix+".target_inside_band",
+                              (open_seconds is None or open_seconds["epoch_seconds"]<=target["target_at"]["epoch_seconds"])
+                              and target["target_at"]["epoch_seconds"]<=close["epoch_seconds"])
                     expected=("elapsed_awaiting_landing" if seconds[1]<0 else
                               "inside_window" if seconds[0] is not None and seconds[0]<=0 else "upcoming")
                     check(prefix+".state",target["state"]==expected,{"backend":target["state"],"reference":expected})
@@ -532,6 +543,17 @@ def verify_snapshot(snapshot,config,native_reference=None):
                         check(prefix+".band_shape",close["epoch_seconds"]>open_seconds["epoch_seconds"])
                         check(prefix+".band_matches_seconds",
                               abs((close["epoch_seconds"]-open_seconds["epoch_seconds"])-(seconds[1]-seconds[0]))<0.2)
+            news=(forecast or {}).get("news")
+            if news:
+                events=news["events"]
+                ids=[event["id"] for event in events]
+                check("reset_forecast.news.dedup",len(ids)==len(set(ids)))
+                check("reset_forecast.news.order",[event["announced_at"]["epoch_seconds"] for event in events]==
+                      sorted((event["announced_at"]["epoch_seconds"] for event in events),reverse=True))
+                check("reset_forecast.news.no_own_source_repeats",
+                      not any(event["provider"] in NEWS_SKIPPED_PROVIDERS for event in events))
+                check("reset_forecast.news.links_are_https",all(event.get("url") is None or event["url"].startswith("https://") for event in events))
+                check("reset_forecast.news.id_matches_post",all(event["id"]==event["provider"]+":"+event["post_id"] for event in events))
     if native_reference is not None:
         codex=next((s for s in snapshot['sources'] if s['id']=='codex' and s['status'] in {'available','partial'}),None)
         identity_matches=codex is not None and codex.get('account_key') is not None and codex.get('account_key')==native_reference.get('account_key')

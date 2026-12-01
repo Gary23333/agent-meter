@@ -15,8 +15,8 @@ NOW = 1792058400.0
 
 
 def reset_event(post_id="100", announced=None, effective=None, confidence="high",
-                kind="reset", window=None, sources=None):
-    return {"post_id": post_id, "kind": kind, "confidence": confidence,
+                kind="reset", window=None, sources=None, landing="observed"):
+    return {"post_id": post_id, "kind": kind, "confidence": confidence, "landing": landing,
             "announced_at": timestamp(NOW - 3600 if announced is None else announced),
             "effective_at": timestamp(effective) if effective is not None else None,
             "official_window": window, "summary": "Done and dusted",
@@ -68,10 +68,26 @@ class DetectLandingTests(unittest.TestCase):
     def test_unknown_confidence_is_not_a_landing(self):
         self.assertIsNone(rl.detect_landing(forecast(events=[reset_event(confidence=None)]), NOW))
 
-    def test_only_the_newest_event_counts(self):
+    def test_a_newer_banked_post_does_not_hide_a_landed_reset(self):
         old = reset_event(post_id="old", announced=NOW - 3600)
         newest = reset_event(post_id="new", announced=NOW - 60, kind="banked")
-        self.assertIsNone(rl.detect_landing(forecast(events=[newest, old]), NOW))
+        self.assertEqual(rl.detect_landing(forecast(events=[newest, old]), NOW)["post_id"], "old")
+
+    def test_an_announcement_is_not_a_landing(self):
+        # "Global reset tomorrow around 4pm" is a post about a reset, not a reset.
+        for state in ("pending", "unknown", None):
+            event = reset_event(landing=state)
+            self.assertIsNone(rl.detect_landing(forecast(events=[event]), NOW), state)
+
+    def test_observed_and_verified_resets_both_count(self):
+        for state in ("observed", "verified"):
+            self.assertIsNotNone(rl.detect_landing(forecast(events=[reset_event(landing=state)]), NOW), state)
+
+    def test_only_the_newest_landed_reset_is_judged_by_age(self):
+        newest = reset_event(post_id="new", announced=NOW - 2 * 86400)
+        older = reset_event(post_id="older", announced=NOW - 3600)
+        # events are newest first; the 2-day-old landing is outside the window and the list is not searched past it
+        self.assertIsNone(rl.detect_landing(forecast(events=[newest, older]), NOW))
 
 
 class RecordLandingTests(unittest.TestCase):

@@ -101,7 +101,9 @@ class ClaudeCodeTests(unittest.TestCase):
         orgs = [{"uuid": "22222222-aaaa", "capabilities": ["chat"]}]
         with patch("agent_meter.claude_code.get_json", side_effect=[orgs, USAGE]) as get:
             out = collect_claude_web({"cookie": "sessionKey=PRIVATE_SK; cf=1", "user_agent": "UA"}, NOW)
-        self.assertEqual(get.call_args_list[1].args[0], "https://claude.ai/api/organizations/22222222-aaaa/usage")
+        # Stored resets only come back when asked for; see claude_resets.py.
+        self.assertEqual(get.call_args_list[1].args[0], "https://claude.ai/api/organizations/22222222-aaaa/usage?cedar_ember=1")
+        self.assertEqual(out["metrics"]["reset_cards"]["reason"], "claude_reset_cards_not_returned")
         self.assertEqual(get.call_args.kwargs["headers"]["Cookie"], "sessionKey=PRIVATE_SK; cf=1")
         self.assertEqual(out["diagnostics"]["transport"], "claude_ai_web_session")
         self.assertEqual(out["metrics"]["quota"]["value"][0]["remaining_percent"], 63.0)

@@ -11,6 +11,7 @@ import re
 import subprocess
 from pathlib import Path
 
+from .claude_resets import BLOCK_KEY, QUERY, normalize_reset_cards
 from .model import SourceError, account_key, metric, number, source, timestamp
 from .transport import MAX_BODY, get_json
 
@@ -22,6 +23,8 @@ ORG_ID = re.compile(r"^[0-9a-fA-F-]{8,64}$")
 WINDOWS = [("five_hour", 300), ("seven_day", 10080), ("seven_day_opus", 10080),
            ("seven_day_sonnet", 10080), ("seven_day_oauth_apps", 10080)]
 SECURITY_ITEM_NOT_FOUND = 44
+# A server that stops accepting the stored-resets parameter must not take the quota down with it.
+PARAM_REFUSED = {"http_400", "http_404", "http_422"}
 
 
 def read_credentials(home, timeout, security="/usr/bin/security", credential_path=None):
@@ -59,11 +62,33 @@ def read_credentials(home, timeout, security="/usr/bin/security", credential_pat
     return oauth
 
 
-def normalize_claude(payload, oauth, now):
+def reset_cards_metric(payload, now, how, out):
+    """Stored "limit resets". A broken block only costs this metric, never the quota windows.
+
+    ``how`` is how the usage was asked for: "requested" (web routes append
+    ``?cedar_ember=1``), "rejected" (the server refused that parameter, so the
+    plain URL was used) or "unavailable" (the Claude Code OAuth route, which
+    has no known way to ask).
+    """
+    block = payload.get(BLOCK_KEY)
+    if isinstance(block, dict):
+        try:
+            return metric(normalize_reset_cards(block, now))
+        except SourceError as error:
+            out["status"] = "partial"
+            out["diagnostics"]["reset_cards_error"] = error.code
+            return metric(status="error", reason=error.code)
+    if how == "unavailable":
+        return metric(status="not_connected", reason="claude_reset_cards_need_web_session")
+    return metric(status="not_provided",
+                  reason="claude_reset_cards_param_rejected" if how == "rejected" else "claude_reset_cards_not_returned")
+
+
+def normalize_claude(payload, oauth, now, resets="unavailable"):
     if not isinstance(payload, dict):
         raise SourceError("unsupported_claude_usage_contract")
     out = source("claude", "account", now)
-    quotas, resets = [], []
+    quotas, window_resets = [], []
     for key, minutes in WINDOWS:
         window = payload.get(key)
         if window is None:
@@ -77,11 +102,12 @@ def normalize_claude(payload, oauth, now):
         quotas.append({"bucket": key, "used_percent": used, "remaining_percent": max(0, 100 - used),
                        "window_minutes": minutes, "resets_at": reset})
         if reset is not None:
-            resets.append({"bucket": key, "resets_at": reset})
+            window_resets.append({"bucket": key, "resets_at": reset})
     if not quotas:
         raise SourceError("claude_usage_windows_missing")
     out["metrics"]["quota"] = metric(quotas)
-    out["metrics"]["reset_time"] = metric(resets or None)
+    out["metrics"]["reset_time"] = metric(window_resets or None)
+    out["metrics"]["reset_cards"] = reset_cards_metric(payload, now, resets, out)
     plan = oauth.get("subscriptionType")
     if isinstance(plan, str) and len(plan) < 40:
         out["subscription"] = {"plan": plan}
@@ -123,8 +149,17 @@ def collect_claude_web(session, now, timeout=20):
     headers = {"Cookie": cookie, "User-Agent": session.get("user_agent") or "Mozilla/5.0",
                "Referer": "https://claude.ai/settings/usage"}
     org = pick_organization(get_json(WEB_API + "/organizations", timeout=timeout, headers=headers))
-    payload = get_json(WEB_API + "/organizations/" + org["uuid"] + "/usage", timeout=timeout, headers=headers)
-    out = normalize_claude(payload, {}, now)
+    url = WEB_API + "/organizations/" + org["uuid"] + "/usage"
+    resets = "requested"
+    try:
+        payload = get_json(url + "?" + QUERY, timeout=timeout, headers=headers)
+    except SourceError as error:
+        if error.code not in PARAM_REFUSED:
+            raise
+        # The quota windows matter more than the stored resets: retry plain.
+        resets = "rejected"
+        payload = get_json(url, timeout=timeout, headers=headers)
+    out = normalize_claude(payload, {}, now, resets)
     out["account_key"] = account_key("claude", org["uuid"])
     out["diagnostics"]["transport"] = "claude_ai_web_session"
     return out

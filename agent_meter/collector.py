@@ -105,6 +105,8 @@ def default_config():
             # Third-party reset trackers throttle themselves; keep their pages out of the
             # 120 s snapshot cycle.
             "enable_reset_forecast":True,"reset_forecast_refresh_minutes":45,
+            # Other vendors' reset announcements ride on the same switch and cadence.
+            "enable_reset_news":True,
             "runtime_dir":str(Path.cwd()/".runtime"),"local_only":False,"start_kimi_server":False,
             # One-time legacy import; a missing file just means no history.
             "history_store":None,
@@ -118,6 +120,11 @@ def default_config():
 
 def _raise(error):
     raise error
+
+
+def reset_news_enabled(config,preferences):
+    """Other vendors' reset news: on unless the config or the app's own switch turns it off."""
+    return bool(config.get("enable_reset_news",True)) and "reset_news" not in set((preferences or {}).get("disabled_sources") or [])
 
 
 def collect_claude_route(config,web_session,now,timeout):
@@ -312,7 +319,8 @@ def collect(config=None,now=None):
       "reset_forecast":("external_forecast",lambda:collect_reset_forecast(
           now=now,cache_path=str(runtime/CACHE_NAME),
           refresh_minutes=config["reset_forecast_refresh_minutes"],
-          manual_store_path=str(runtime/"reset-forecast-manual.json"))
+          manual_store_path=str(runtime/"reset-forecast-manual.json"),
+          news_enabled=reset_news_enabled(config,preferences))
           if config.get("enable_reset_forecast") else _raise(SourceError("disabled_in_config"))),
     }
     web_collectors={"claude":collect_claude_web,"qoder":collect_qoder_web,"workbuddy":collect_workbuddy,"trae_cn":collect_trae,

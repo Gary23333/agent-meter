@@ -475,7 +475,7 @@ class CollectTests(unittest.TestCase):
         self.assertEqual(quota[0]["remaining_percent"], 63.0)
         self.assertEqual(calls["get"].call_args_list[0].args[0], "https://claude.ai/api/organizations")
         self.assertEqual(calls["get"].call_args_list[1].args[0],
-                         "https://claude.ai/api/organizations/22222222-aaaa/usage")
+                         "https://claude.ai/api/organizations/22222222-aaaa/usage?cedar_ember=1")
         headers = calls["get"].call_args.kwargs["headers"]
         self.assertEqual(headers["Cookie"], SESSION["cookie"])
         self.assertEqual(headers["User-Agent"], UA)

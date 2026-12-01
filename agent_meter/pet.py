@@ -20,6 +20,8 @@ from datetime import date, datetime, timedelta
 
 from .applications import app_id
 from .exchange_rates import FX_FALLBACK, rate_from
+from .forecast_history import recent_landing as _recent_landing
+from .forecast_targets import fill_target
 from .model import DISPLAY_ZONE
 
 SCHEMA_VERSION = 1
@@ -348,14 +350,8 @@ def collect_meters(snapshot):
 
 
 def recent_landing(forecast, now, within=86400):
-    """The newest history event when it is a confident global reset announced within `within` seconds."""
-    events = forecast.get("history_events") if isinstance(forecast.get("history_events"), list) else []
-    latest = events[0] if events and isinstance(events[0], dict) else None
-    if latest and latest.get("kind") == "reset" and latest.get("confidence") in ("high", "medium"):
-        at = _epoch(latest.get("announced_at"))
-        if at is not None and at <= now and now - at < within:
-            return latest
-    return None
+    """The newest reset the trackers saw take effect within `within` seconds (one rule, forecast_history)."""
+    return _recent_landing(forecast, now, within)
 
 
 def forecast_mood(forecast, targets, now):
@@ -397,21 +393,11 @@ def forecast_view(snapshot, now):
 
 
 def _fresh_target(target, now):
-    """The stored state is as old as the snapshot; recompute it from the window clock.
-
-    Mirrors reset_forecast._fill_seconds so the pet agrees with what a fresh read would say.
-    """
-    out = dict(target)
-    open_at, close_at = _epoch(target.get("open_at")), _epoch(target.get("close_at"))
-    if target.get("precision") != "window" or close_at is None:
-        return out
-    if close_at < now:
-        out["state"] = "elapsed_awaiting_landing"
-    elif open_at is not None and open_at <= now:
-        out["state"] = "inside_window"
-    else:
-        out["state"] = "upcoming"
-    return out
+    """The stored state is as old as the snapshot; recompute it from the window clock (forecast_targets)."""
+    try:
+        return fill_target(dict(target), now)
+    except (KeyError, TypeError):
+        return dict(target)
 
 
 def expiry_level(expires, now):
