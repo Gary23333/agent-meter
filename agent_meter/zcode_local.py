@@ -2,11 +2,16 @@
 
 ~/.zcode/cli/db/db.sqlite (WAL, live) holds one model_usage row per model
 request with token columns already split into fresh input, reasoning and
-cache read/write. Verified on this machine (2026-10-09): computed_total =
-input+output+reasoning (cache tracked separately); cancelled/error rows
-carry zero tokens; turn_usage totals match the per-turn subset of
-model_usage within ~0.0001% (28 of 213 completed turns differ by 2,924
-tokens in total), so turn_usage is a tolerance check, not the ledger.
+cache read/write. input_tokens is the full prompt count and already includes
+cache read/write: re-verified 2026-12-03 on the live DB, provider_total_tokens
+equals input+output+reasoning on every provider seen (GLM-5, GLM-5.3-Flash,
+MiniMax-M3.1-Flash, DeepSeek-flash), and the raw usage carries
+totalTokens = inputTokens + outputTokens with cacheReadTokens inside
+inputTokens. Fresh input is therefore derived by subtraction (fresh_input
+below), never taken as input_tokens. Cancelled/error rows carry zero tokens;
+turn_usage totals match the per-turn subset of model_usage within ~0.0001%
+(28 of 213 completed turns differ by 2,924 tokens in total), so turn_usage is
+a tolerance check, not the ledger.
 Only usage columns are read; message bodies live in other tables and are
 never selected.
 """
@@ -26,6 +31,17 @@ COLUMNS = {"started_at", "provider_id", "model_id", "status", "attempt_index",
            "cache_creation_input_tokens", "cache_read_input_tokens"}
 # Order matches the SELECT in collect_zcode_local.
 TOKEN_FIELDS = ("fresh_input", "output", "reasoning", "cache_write", "cache_read")
+
+
+def fresh_input(input_tokens, cache_read, cache_write):
+    """Prompt tokens that were not served from cache.
+
+    ZCode stores the full prompt in input_tokens (provider_total_tokens =
+    input+output+reasoning), with the cached part repeated in the cache
+    columns. Subtracting it here keeps the same tokens from being counted and
+    priced twice, once at the fresh-input rate.
+    """
+    return max(0, (input_tokens or 0) - (cache_read or 0) - (cache_write or 0))
 
 
 @contextmanager
@@ -74,6 +90,8 @@ def summarize(rows, start, end):
         statuses[status] = statuses.get(status, 0) + 1
         target = models.setdefault(model, dict.fromkeys(("requests", *TOKEN_FIELDS), 0))
         counts = dict(zip(TOKEN_FIELDS, values))
+        counts["fresh_input"] = fresh_input(counts["fresh_input"], counts["cache_read"],
+                                           counts["cache_write"])
         for name, value in counts.items():
             totals[name] += value
             target[name] += value
@@ -136,7 +154,8 @@ def daily_value(rows, zone):
     daily = {}
     for row in rows:
         day = datetime.fromtimestamp(row[0] / 1000, zone).date().isoformat()
-        daily[day] = daily.get(day, 0) + sum(row[3:])
+        # input + output + reasoning: the cache columns repeat part of input.
+        daily[day] = daily.get(day, 0) + sum(row[3:6])
     return [{"date": d, "tokens": n} for d, n in sorted(daily.items())]
 
 
@@ -144,6 +163,7 @@ def daily_models_value(rows, zone):
     dm = {}
     for started, model, _status, fresh, output, reasoning, cache_write, cache_read in rows:
         day = datetime.fromtimestamp(started / 1000, zone).date().isoformat()
-        daily_mod.add(dm, day, model, {"fresh_input": fresh, "output": output, "reasoning": reasoning,
+        daily_mod.add(dm, day, model, {"fresh_input": fresh_input(fresh, cache_read, cache_write),
+                                       "output": output, "reasoning": reasoning,
                                        "cache_read": cache_read, "cache_write": cache_write})
     return daily_mod.rows(dm, "zcode")

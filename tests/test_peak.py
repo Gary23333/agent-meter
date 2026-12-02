@@ -102,8 +102,9 @@ class ZCodeCollectorSplitTests(unittest.TestCase):
                 "INSERT INTO model_usage(id,provider_id,model_id,status,started_at,attempt_index,"
                 "input_tokens,output_tokens,reasoning_tokens,cache_creation_input_tokens,"
                 "cache_read_input_tokens) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-                [("1", "p", "m1", "completed", day_ms(9, 10), 0, 100, 5, 2, 10, 200),   # peak
-                 ("2", "p", "m1", "completed", day_ms(9, 4), 0, 50, 7, 0, 0, 300)])     # off-peak
+                # input_tokens is the full prompt: fresh + cache write + cache read.
+                [("1", "p", "m1", "completed", day_ms(9, 10), 0, 310, 5, 2, 10, 200),   # peak
+                 ("2", "p", "m1", "completed", day_ms(9, 4), 0, 350, 7, 0, 0, 300)])     # off-peak
             conn.commit()
             conn.close()
             value = collect_zcode_local(db, at(9, 20, 0), ZONE)["metrics"]["tokens"]["value"]

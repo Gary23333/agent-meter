@@ -14,6 +14,7 @@ from .applications import app_id, application_usage
 from .model import SourceError
 from .opencode_tokens import _tokens, readonly_database, validate_schema
 from .record_cache import records_cache as _cache
+from .zcode_local import fresh_input
 
 FAMILY = (("opencode", "opencode_db", "opencode_db_not_found", "opencode_db_read_failed", "unsupported_opencode_schema"),
           ("mimo_code", "mimocode_db", "mimocode_db_not_found", "mimocode_db_read_failed", "unsupported_mimocode_schema"),
@@ -76,7 +77,10 @@ def _zcode_projects(path):
             if any(not isinstance(v, int) or isinstance(v, bool) or v < 0 for v in values):
                 raise SourceError("invalid_zcode_token_counts")
             name = "%s/%s" % (provider or "unknown", model or "unknown")
-            _add(projects, directories.get(session_id), "zcode", name, sum(values))
+            # input_tokens is the full prompt (cache read/write included); the
+            # total is input + output + reasoning, with fresh derived.
+            total = (fresh_input(fresh, read, write) + output + reasoning + write + read)
+            _add(projects, directories.get(session_id), "zcode", name, total)
     return projects
 
 

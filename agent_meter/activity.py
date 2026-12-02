@@ -177,6 +177,8 @@ def zcode_activities(db_path, window_start, idle_seconds, now):
     sessions = {}
     for started_ms, ended_ms, session_id, turn_id, model_id, status, fresh, output, \
             reasoning, cache_write, cache_read in rows:
+        # input_tokens already includes the cache columns (see zcode_local).
+        fresh = zcode_local.fresh_input(fresh, cache_read, cache_write)
         state = sessions.setdefault(session_id, {
             "started": None, "last": None, "requests": 0,
             "tokens": dict.fromkeys(TOKEN_KEYS, 0), "costs": {}, "models": {}, "turns": {}})

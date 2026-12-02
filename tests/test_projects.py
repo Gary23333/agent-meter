@@ -33,7 +33,8 @@ def make_zcode_db(path, directory):
                  " cache_creation_input_tokens INT, cache_read_input_tokens INT)")
     conn.execute("CREATE TABLE session (id TEXT, directory TEXT)")
     conn.execute("INSERT INTO session VALUES ('s1', ?)", (directory,))
-    conn.execute("INSERT INTO model_usage VALUES ('s1', 'bigmodel', 'GLM-5.3-Flash', 10, 5, 0, 0, 50)")
+    # input_tokens is the full prompt: 10 fresh + 50 cache read.
+    conn.execute("INSERT INTO model_usage VALUES ('s1', 'bigmodel', 'GLM-5.3-Flash', 60, 5, 0, 0, 50)")
     conn.commit()
     conn.close()
 

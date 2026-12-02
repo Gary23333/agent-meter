@@ -72,6 +72,11 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleDisplayName</key><string>Agent 用量</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
+  <!-- Sparkle 的更新窗口按宿主应用的本地化选语言；不声明中文并允许混合本地化时它会退回英文。 -->
+  <key>CFBundleDevelopmentRegion</key><string>zh_CN</string>
+  <key>CFBundleLocalizations</key>
+  <array><string>zh_CN</string><string>zh_TW</string><string>en</string></array>
+  <key>CFBundleAllowMixedLocalizations</key><true/>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>$version</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>

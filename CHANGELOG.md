@@ -2,6 +2,11 @@
 
 macOS 版各版本的完整说明见 [docs/](docs/) 下的 `release-v*.md`；Windows 版见 [windows/CHANGELOG.md](windows/CHANGELOG.md)。
 
+### v0.13.9 · 2026-12-03
+
+- **修正 ZCode 用量重复计缓存**：ZCode 的 `input_tokens` 本身已包含缓存命中/写入，旧口径又加了一次 `cache_read`，并把缓存命中按未缓存输入价估算——今天 DeepSeek flash 在面板里显示约 40 元、Token 翻倍，而 DeepSeek 平台账单是 ¥1.78。现在新输入 = `input_tokens` − 缓存读写，缓存命中率、估算金额、会话活动、项目归因与真机对账一并回到与平台一致（实测 99.3% 命中、¥1.85）。
+- **「检查更新」窗口改中文**：应用声明 zh_CN / zh_TW / en 本地化并允许混合本地化，Sparkle 的更新窗口按系统语言显示中文，不再固定英文。
+
 ### v0.13.7 · 2026-12-02
 
 - **Claude 重置卡显示在额度里**：claude.ai「Limit resets」里的存量重置（完整重置、Fable 重置）按类型和到期时间显示成卡片，同类同到期的并成「×N」，到期前 3 天 / 24 小时提醒，菜单栏滚动、桌宠、集卡记账与多设备同步一并覆盖。需要 claude.ai 网页登录或 Claude 桌面端会话；仅有 Claude Code 登录时卡片会写明「未读取」。

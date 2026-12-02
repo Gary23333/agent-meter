@@ -48,7 +48,8 @@ class ZCodeTests(unittest.TestCase):
             db = Path(tmp) / "db.sqlite"
             day_ms = lambda d, h=0: int(datetime(2026, 10, d, h, tzinfo=ZONE).timestamp() * 1000)
             zcode_db(db, [
-                ("1", "p", "m1", "completed", day_ms(9, 10), 0, 100, 5, 2, 10, 200),    # today
+                # input_tokens is the full prompt: 100 fresh + 10 write + 200 read.
+                ("1", "p", "m1", "completed", day_ms(9, 10), 0, 310, 5, 2, 10, 200),   # today
                 ("2", "p", "m1", "completed", day_ms(8), 0, 50, 5, 0, 0, 0),            # yesterday
                 ("3", "p", "m2", "error", day_ms(2), 0, 0, 0, 0, 0, 0),                 # failed, zero tokens
                 ("4", "p", "m1", "completed", day_ms(2), 1, 7, 1, 0, 0, 0),             # retry attempt
@@ -68,6 +69,21 @@ class ZCodeTests(unittest.TestCase):
             self.assertEqual(value["periods"]["all"]["requests_by_status"], {"completed": 3, "error": 1})
             self.assertEqual(value["daily_buckets"][-1]["date"], LOCAL_TODAY)
             self.assertEqual(value["daily_buckets"][-1]["tokens"], 317)
+
+    def test_input_tokens_include_cache_read(self):
+        """A cached prompt is counted once, not again as fresh input."""
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "db.sqlite"
+            ts = int(datetime(2026, 10, 9, 10, tzinfo=ZONE).timestamp() * 1000)
+            zcode_db(db, [("1", "p", "m1", "completed", ts, 0, 1000, 10, 0, 0, 900)])
+            value = collect_zcode_local(db, NOW, ZONE)["metrics"]["tokens"]["value"]
+            today = value["periods"]["today"]["totals"]
+            self.assertEqual((today["fresh_input"], today["cache_read"], today["total_tokens"]),
+                             (100, 900, 1010))
+            self.assertEqual(today["cache_hit_rate"], 0.9)
+            self.assertEqual(value["daily_buckets"][-1]["tokens"], 1010)
+            self.assertEqual(value["daily_models"][-1]["fresh_input"], 100)
+            self.assertEqual(value["daily_models"][-1]["total_tokens"], 1010)
 
     def test_missing_db_and_schema(self):
         with tempfile.TemporaryDirectory() as tmp:

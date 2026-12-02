@@ -77,7 +77,8 @@ class ZCodeTests(unittest.TestCase):
             db = Path(tmp) / "db.sqlite"
             zcode_db(db, [
                 # session A: fresh completed turn -> running, real directory.
-                ("1", "sess_a", "t1", "p", "m1", "completed", ms_ago(60), ms_ago(30), 100, 10, 5, 20, 300),
+                # input_tokens is the full prompt: 100 fresh + 20 write + 300 read.
+                ("1", "sess_a", "t1", "p", "m1", "completed", ms_ago(60), ms_ago(30), 420, 10, 5, 20, 300),
                 # session B: idle for 2 h -> suspected_ended; an error turn -> failed.
                 ("2", "sess_b", "t1", "p", "m1", "error", ms_ago(7200), ms_ago(7100), 0, 0, 0, 0, 0),
                 # session C: subagent session, cancelled turn.

@@ -18,7 +18,12 @@ from .reset_news import OWN_SOURCES as NEWS_SKIPPED_PROVIDERS
 
 
 def reference_zcode(conn,start,end):
-    """Independent single-pass accumulation, separate from the collector."""
+    """Independent single-pass accumulation, separate from the collector.
+
+    input_tokens is ZCode's full prompt count (cache read/write included), so
+    fresh input is the remainder after subtracting the cache columns; the
+    total is input+output+reasoning, matching provider_total_tokens.
+    """
     counts=[0]*6
     for row in conn.execute("SELECT started_at/1000.0,input_tokens,output_tokens,reasoning_tokens,"
                             "cache_creation_input_tokens,cache_read_input_tokens FROM model_usage"):
@@ -26,18 +31,19 @@ def reference_zcode(conn,start,end):
         if (start is not None and seconds<start) or seconds>end:continue
         counts[0]+=1
         for i in range(1,6):counts[i]+=row[i]
-    return {"requests":counts[0],"fresh_input":counts[1],"output":counts[2],"reasoning":counts[3],
-            "cache_write":counts[4],"cache_read":counts[5],"total_tokens":sum(counts[1:])}
+    fresh=max(0,counts[1]-counts[4]-counts[5])
+    return {"requests":counts[0],"fresh_input":fresh,"output":counts[2],"reasoning":counts[3],
+            "cache_write":counts[4],"cache_read":counts[5],
+            "total_tokens":fresh+counts[2]+counts[3]+counts[4]+counts[5]}
 
 
 def reference_zcode_turns(conn):
     """turn_usage cross-check: near-exact subset of model_usage (upstream drift)."""
     try:
-        turn=conn.execute("SELECT SUM(input_tokens+output_tokens+reasoning_tokens"
-                          "+cache_creation_input_tokens+cache_read_input_tokens)"
+        turn=conn.execute("SELECT SUM(input_tokens+output_tokens+reasoning_tokens)"
                           " FROM turn_usage WHERE status='completed'").fetchone()[0]
-        model=conn.execute("SELECT SUM(m.input_tokens+m.output_tokens+m.reasoning_tokens"
-                           "+m.cache_creation_input_tokens+m.cache_read_input_tokens) FROM model_usage m"
+        model=conn.execute("SELECT SUM(m.input_tokens+m.output_tokens+m.reasoning_tokens)"
+                           " FROM model_usage m"
                            " WHERE EXISTS(SELECT 1 FROM turn_usage t WHERE t.session_id=m.session_id"
                            " AND t.turn_id=m.turn_id AND t.status='completed')").fetchone()[0]
     except sqlite3.Error:
