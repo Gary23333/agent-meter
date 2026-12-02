@@ -29,6 +29,7 @@ struct PanelView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            UpdateBanner()
             header
             if let snapshot = store.displaySnapshot { CockpitStrip(snapshot: snapshot, now: store.now) }
             PillTabs(items: Tab.allCases, title: { $0.label },
