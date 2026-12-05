@@ -1,10 +1,10 @@
 <!-- WORKSPACE-STATUS-START -->
 ## 当前入口与目录约定
 
-2026-12-01 更新。v0.13.3 为 macOS 加入在线增量更新，报告与分享图使用多设备融合后的用量。
+本地 macOS 最新候选为 0.13.9。GitHub Releases 当前为 0.13.8。Windows Alpha 已合入高 DPI 布局和 CI 隔离修复，本轮未重新构建 Windows 安装包。
 
 - 目录导览：[STRUCTURE.md](STRUCTURE.md)；AI 接手先读 [AGENTS.md](AGENTS.md)，共享知识入口在 [docs/agent-knowledge/README.md](docs/agent-knowledge/README.md)。
-- Git：`main` 推送到 `github.com/Gary23333/agent-meter`；版本记录见 [CHANGELOG.md](CHANGELOG.md)。
+- [版本记录](CHANGELOG.md) · [macOS 发布与构建](release/README.md) · [Windows Alpha](windows/QUICK_START.md)。
 
 ```sh
 python3 scripts/test-offline.py      # 全量离线回归
@@ -26,7 +26,7 @@ python3 -m agent_meter verify        # 本机账本独立重算对账
 <p align="center">
   <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14+" />
   <img src="https://img.shields.io/badge/Windows-x64%20Alpha-0078D4?logo=windows" alt="Windows x64 Alpha" />
-  <img src="https://img.shields.io/badge/Version-v0.13.3-blue" alt="Version v0.13.3" />
+  <img src="https://img.shields.io/badge/Source-v0.13.9-blue" alt="Version v0.13.3" />
   <img src="https://img.shields.io/badge/Security-Read--only%20by%20default-red" alt="Read-only by default" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green" alt="License: MIT" /></a>
 </p>
