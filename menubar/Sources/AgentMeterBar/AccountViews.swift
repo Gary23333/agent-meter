@@ -6,6 +6,7 @@ struct AccountsView: View {
     /// page reads like a single Mac.
     let snapshot: Snapshot
     let now: Date
+    @Environment(UsageStore.self) private var store
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -15,7 +16,8 @@ struct AccountsView: View {
                 }
             }
             ForEach(snapshot.accountSources) { source in
-                AccountCard(source: source, snapshot: snapshot, now: now)
+                AccountCard(source: source, snapshot: snapshot, now: now,
+                            restoredUsage: store.syncHistory?["restored_usage"])
             }
             if !snapshot.inactiveSources.isEmpty {
                 SectionTitle(text: "未接入").padding(.top, 4)
@@ -132,6 +134,7 @@ struct AccountCard: View {
     let source: Source
     let snapshot: Snapshot
     let now: Date
+    var restoredUsage: JSON? = nil
     @Environment(\.panelTheme) private var theme
 
     private var brand: Catalog.Brand { Catalog.brand(source.id) }
@@ -462,9 +465,9 @@ struct AccountCard: View {
         // Local token history: the same merged chain the usage tab sums, with
         // each ledger's groups attributed per app.
         let appKey = Catalog.applicationID(source.id)
-        let today = LocalUsage.appTotals(snapshot, period: .today)[appKey]
-        let month = LocalUsage.appTotals(snapshot, period: .month)[appKey]
-        let all = LocalUsage.appTotals(snapshot, period: .all)[appKey]
+        let today = LocalUsage.appTotals(snapshot, restored: restoredUsage, period: .today)[appKey]
+        let month = LocalUsage.appTotals(snapshot, restored: restoredUsage, period: .month)[appKey]
+        let all = LocalUsage.appTotals(snapshot, restored: restoredUsage, period: .all)[appKey]
         if today != nil || month != nil || all != nil {
             rows.append(InfoRow(symbol: "number", title: "本机 Token 今日", value: today.map { Fmt.tokens($0.tokens) } ?? "—",
                                 detail: today.map { "\(Int($0.requests)) 次请求" }))

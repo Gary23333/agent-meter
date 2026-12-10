@@ -7,7 +7,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from agent_meter import sync_payload, sync_store
+from agent_meter import sync_payload, sync_store, usage_archive
 from agent_meter.collector import SnapshotService
 from agent_meter.model import SourceError, source, timestamp
 from agent_meter.server import load_or_create_token, make_server
@@ -314,6 +314,11 @@ def sync_sample(now=NOW):
             "coverage": [], "coverage_summary": {"applications": 1}}
 
 
+def empty_sample(now=NOW):
+    return {"schema_version": 5, "collected_at": timestamp(now), "sources": [],
+            "coverage": [], "coverage_summary": {"applications": 0}}
+
+
 class SyncRouteTests(unittest.TestCase):
     """The local API the sync client talks to."""
 
@@ -361,6 +366,19 @@ class SyncRouteTests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertEqual(body["error"], "invalid_sync_payload")
 
+    def test_a_damaged_local_archive_blocks_the_upload(self):
+        self.service.get()
+        (Path(self.tmp.name) / usage_archive.STORE_NAME).write_text("{damaged")
+        status, body = self.call("POST", "/v1/sync/payload", {"device": DEVICE})
+        self.assertEqual(status, 503)
+        self.assertEqual(body["error"], "usage_archive_read_failed")
+
+    def test_an_archive_write_failure_blocks_the_upload(self):
+        with unittest.mock.patch("agent_meter.usage_archive.observe_snapshot", side_effect=OSError("disk full")):
+            status, body = self.call("POST", "/v1/sync/payload", {"device": DEVICE})
+        self.assertEqual(status, 503)
+        self.assertEqual(body["error"], "usage_archive_write_failed")
+
     def test_a_remote_payload_lands_in_the_history(self):
         remote = {"schema": 1, "device": "b" * 32, "generated_at": NOW,
                   "usage": [daily("2026-11-08", "m2.7", app="deepseek_harness")],
@@ -393,6 +411,48 @@ class SyncRouteTests(unittest.TestCase):
         status, history = self.call("GET", "/v1/sync/history")
         self.assertEqual(history["devices"], [])
         self.assertEqual(len(history["rows"]), 1)
+
+    def test_deleted_local_source_does_not_shrink_the_next_payload(self):
+        status, _ = self.call("POST", "/v1/sync/payload", {"device": DEVICE})
+        self.assertEqual(status, 200)
+        self.service.collect_fn = lambda config, now: empty_sample(now)
+        status, payload = self.call("POST", "/v1/sync/payload", {"device": DEVICE})
+        self.assertEqual(status, 200)
+        self.assertEqual(len(payload["usage"]), 1)
+        self.assertEqual(payload["usage"][0]["total_tokens"], 10)
+        self.assertIn("usage_archive", payload)
+
+    def test_own_archive_restores_after_the_runtime_archive_is_deleted(self):
+        status, payload = self.call("POST", "/v1/sync/payload", {"device": DEVICE})
+        self.assertEqual(status, 200)
+        (Path(self.tmp.name) / usage_archive.STORE_NAME).unlink()
+        self.service.collect_fn = lambda config, now: empty_sample(now)
+        self.service.snapshot = None
+        self.service._display_snapshot = None
+        self.service.last_refresh = None
+        status, body = self.call("PUT", "/v1/sync/import",
+                                  {"local_device": DEVICE, "payload": payload, "own": True})
+        self.assertEqual(status, 200)
+        status, history = self.call("GET", "/v1/sync/history")
+        self.assertEqual(status, 200)
+        self.assertEqual(history["archive"]["restored_rows"], 1)
+        self.assertEqual(history["restored_usage"]["periods"]["all"]["totals"]["total_tokens"], 10)
+        status, next_payload = self.call("POST", "/v1/sync/payload", {"device": DEVICE})
+        self.assertEqual(status, 200)
+        self.assertEqual(next_payload["usage"][0]["total_tokens"], 10)
+
+    def test_a_new_device_recovers_the_old_device_as_a_remote_archive(self):
+        status, payload = self.call("POST", "/v1/sync/payload", {"device": DEVICE})
+        self.assertEqual(status, 200)
+        new_device = "f" * 32
+        status, _ = self.call("PUT", "/v1/sync/import",
+                              {"local_device": new_device, "payload": payload})
+        self.assertEqual(status, 200)
+        status, history = self.call("GET", "/v1/sync/history")
+        self.assertEqual(status, 200)
+        self.assertEqual(history["local_device"], new_device)
+        self.assertEqual(history["usage"]["periods"]["all"]["totals"]["total_tokens"], 10)
+        self.assertIsNone(history["restored_usage"])
 
     def test_a_malformed_payload_is_refused(self):
         status, body = self.call("PUT", "/v1/sync/import",

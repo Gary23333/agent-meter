@@ -511,10 +511,24 @@ class SnapshotService:
         self.lock=threading.Lock()
         self.collect_lock=threading.Lock()
         self.snapshot=None
+        self.usage_archive_error=None
+        snapshot_path=Path(self.config["runtime_dir"])/"snapshot.json"
+        if not self.config["local_only"]:
+            try:
+                with snapshot_path.open(encoding="utf-8") as handle:
+                    raw_snapshot=json.load(handle)
+            except (OSError,ValueError,TypeError,RecursionError):
+                raw_snapshot=None
+            if isinstance(raw_snapshot,dict):
+                try:
+                    from .usage_archive import seed_snapshot
+                    seed_snapshot(self.config["runtime_dir"],raw_snapshot)
+                except (OSError,ValueError,TypeError):
+                    self.usage_archive_error="usage_archive_write_failed"
         # Old snapshots don't record the collection mode. A local-only
         # process cannot reuse potentially account-backed data from disk.
         self._display_snapshot=(None if self.config["local_only"] else
-                                _read_display_snapshot(Path(self.config["runtime_dir"])/"snapshot.json"))
+                                _read_display_snapshot(snapshot_path))
         self.last_refresh=None
         self.collection_revision=0
         self.snapshot_accounts={}
@@ -791,5 +805,11 @@ class SnapshotService:
                 self._display_snapshot=None
                 self.last_refresh=self.clock() if generation==self.generation else None
                 self.collection_revision+=1
+            try:
+                from .usage_archive import observe_snapshot
+                observe_snapshot(self.config["runtime_dir"],fresh)
+                self.usage_archive_error=None
+            except (OSError,ValueError,TypeError):
+                self.usage_archive_error="usage_archive_write_failed"
             atomic_json(Path(self.config["runtime_dir"])/"snapshot.json",fresh)
             return copy.deepcopy(fresh)

@@ -129,15 +129,28 @@ def export_csv(snapshot):
     return _csv(_usage_daily(snapshot), CSV_COLUMNS)
 
 
-def _all_device_rows(snapshot, store):
+def _all_device_rows(snapshot, store, runtime_dir=None):
     rows = []
     for row in _usage_daily(snapshot):
         if str(row["ledger"] or "").startswith("codexbar:"):
             continue
         app = row["app"]
         rows.append({**row, "app": app_id(app) if isinstance(app, str) else None, "device": "local"})
+    if runtime_dir is not None:
+        from .usage_archive import restored_sections
+        restored = restored_sections(runtime_dir, snapshot, store.get("local_device") or "")["rows"]
+        for row in restored:
+            projected = {key: row.get(key) for key in CSV_COLUMNS if key != "ledger"}
+            app = projected["app"]
+            rows.append({**projected, "app": app_id(app) if isinstance(app, str) else None,
+                         "ledger": row.get("source"), "device": "local"})
     aliases = {}
-    for device, row in remote_rows(store, "rows"):
+    if runtime_dir is not None:
+        from .sync_usage import remote_token_rows
+        remote = remote_token_rows(store, runtime_dir)
+    else:
+        remote = remote_rows(store, "rows")
+    for device, row in remote:
         alias = aliases.setdefault(device, f"synced-{len(aliases) + 1}")
         # Select measured fields only. Remote device names and IDs remain in the sync store.
         projected = {key: row.get(key) for key in CSV_COLUMNS if key != "ledger"}
@@ -147,14 +160,14 @@ def _all_device_rows(snapshot, store):
     return sorted(rows, key=lambda r: tuple(str(r[k] or "") for k in ("date", "device", "app", "model")))
 
 
-def export_all_payload(snapshot, store, now):
+def export_all_payload(snapshot, store, now, runtime_dir=None):
     """Opt-in history export for all devices. No account, device identity, or card data."""
     return {"schema": EXPORT_SCHEMA, "scope": "all_devices", "generated_at": timestamp(now),
-            "timezone": str(DISPLAY_ZONE), "usage_daily": _all_device_rows(snapshot, store)}
+            "timezone": str(DISPLAY_ZONE), "usage_daily": _all_device_rows(snapshot, store, runtime_dir)}
 
 
-def export_all_csv(snapshot, store):
-    return _csv(_all_device_rows(snapshot, store), ALL_DEVICE_COLUMNS, sanitize=True)
+def export_all_csv(snapshot, store, runtime_dir=None):
+    return _csv(_all_device_rows(snapshot, store, runtime_dir), ALL_DEVICE_COLUMNS, sanitize=True)
 
 
 def _csv(rows, columns, *, sanitize=False):

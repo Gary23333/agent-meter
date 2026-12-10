@@ -121,21 +121,23 @@ struct ReportData {
         return "未计价：" + names + more + "，费用为下界"
     }
 
-    static func build(snapshot: Snapshot, remote: JSON? = nil, period: Period, scope: UsageScope = .allDevices,
+    static func build(snapshot: Snapshot, remote: JSON? = nil, restored: JSON? = nil, period: Period, scope: UsageScope = .allDevices,
                       localPending: Bool = false, syncHistoryPending: Bool = false, now: Date) -> ReportData? {
         let selectedRemote = scope == .allDevices ? remote : nil
+        let selectedRestored = scope == .allDevices ? restored : nil
         let remote = LocalUsage.remoteForSnapshot(selectedRemote, snapshot: snapshot, period: period)
+        let restoredWindow = LocalUsage.remoteForSnapshot(selectedRestored, snapshot: snapshot, period: period)
         let coverageIssue: CoverageIssue? = if localPending {
             .awaitingLocal
         } else if scope == .allDevices && syncHistoryPending {
             .awaitingHistory
-        } else if selectedRemote?.isNull == false && remote == nil {
+        } else if (selectedRemote?.isNull == false && remote == nil) || (selectedRestored?.isNull == false && restoredWindow == nil) {
             .unalignedWindow
         } else {
             nil
         }
-        let imageUsage = LocalUsage.imageUsage(snapshot: snapshot, remote: remote, period: period)
-        let merged = LocalUsage.mergedAll(snapshot: snapshot, remote: remote, period: period)
+        let imageUsage = LocalUsage.imageUsage(snapshot: snapshot, remote: remote, restored: restoredWindow, period: period)
+        let merged = LocalUsage.mergedAll(snapshot: snapshot, remote: remote, restored: restoredWindow, period: period)
         guard merged != nil || imageUsage != nil else { return nil }
         let data = merged ?? .object([:])
         let totals = data["totals"]

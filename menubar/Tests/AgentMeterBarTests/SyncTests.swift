@@ -46,6 +46,7 @@ private final class FakeBackend: SyncBackend {
     var payload = Data(#"{"schema":1,"device":"local","usage":[]}"#.utf8)
     var imported: [Data] = []
     var importedLocalDevice: String?
+    var importedOwn: [Bool] = []
     var askedFor: [String] = []
     var reconciledDevices: [String] = []
     var reconciledImports: Set<String> = []
@@ -56,9 +57,10 @@ private final class FakeBackend: SyncBackend {
         return payload
     }
 
-    func importSync(localDevice: String, payload: Data) async throws {
+    func importSync(localDevice: String, payload: Data, own: Bool) async throws {
         importedLocalDevice = localDevice
         imported.append(payload)
+        importedOwn.append(own)
     }
 
     func reconcileSync(localDevice: String, manifest: [SyncDeviceManifest], imported: Set<String>) async throws {
@@ -218,6 +220,37 @@ final class SyncRunnerTests: XCTestCase {
         XCTAssertEqual(otherBackend.importedLocalDevice, remote)
         XCTAssertEqual(String(decoding: try XCTUnwrap(otherBackend.imported.first), as: UTF8.self),
                        String(decoding: backend.payload, as: UTF8.self))
+    }
+
+    func testOwnPreviousBlobIsRestoredBeforeTheNextUpload() async throws {
+        let transport = FakeTransport()
+        let keys = try SyncKeys(masterKey: SyncKeys.randomMasterKey(), spaceID: space)
+        let backend = FakeBackend()
+        let runner = SyncRunner(transport: transport, keys: keys, deviceID: local)
+        let coordinator = SyncCoordinator(backend: backend, runner: runner)
+        _ = try await coordinator.run()
+        let report = try await coordinator.run()
+        XCTAssertTrue(report.restoredOwnArchive)
+        XCTAssertEqual(backend.importedOwn, [true])
+        XCTAssertEqual(backend.imported.count, 1)
+        XCTAssertEqual(backend.askedFor, [local, local])
+    }
+
+    func testAnUnreadableOwnBlobPreventsAnyReplacementUpload() async throws {
+        let transport = FakeTransport()
+        transport.blobs[local] = Data("not sealed by us".utf8)
+        let keys = try SyncKeys(masterKey: SyncKeys.randomMasterKey(), spaceID: space)
+        let backend = FakeBackend()
+        let runner = SyncRunner(transport: transport, keys: keys, deviceID: local)
+        let coordinator = SyncCoordinator(backend: backend, runner: runner)
+        do {
+            _ = try await coordinator.run()
+            XCTFail("an unreadable own blob must stop the round")
+        } catch {
+            XCTAssertTrue(backend.askedFor.isEmpty)
+            XCTAssertTrue(backend.imported.isEmpty)
+            XCTAssertTrue(transport.putTokens.isEmpty)
+        }
     }
 
     func testADeviceWithTheWrongKeyCannotReadTheOtherOne() async throws {

@@ -90,6 +90,8 @@ def replace_device(runtime_dir, record, local_device=None):
             raise ValueError("invalid_device")
         if local_device and device == local_device:
             return store
+        from .usage_archive import merge_payload
+        merge_payload(runtime_dir, record, own=False)
         bucket = {name: list(record.get(name) or []) for name in SECTIONS}
         bucket.update({
             "cards": dict(record.get("cards") or {}),
@@ -112,6 +114,8 @@ def forget_device(runtime_dir, device, local_device=None):
         if local_device and device == local_device:
             raise ValueError("own_device")
         store["devices"].pop(device, None)
+        from .usage_archive import forget_device as forget_archive
+        forget_archive(runtime_dir, device)
         return save_store(runtime_dir, store)
 
 
@@ -138,6 +142,8 @@ def reconcile_devices(runtime_dir, local_device, devices):
         before = store["devices"]
         retained = {key: {**bucket, "uploaded_at": active[key]} if active[key] is not None else bucket
                     for key, bucket in before.items() if key in active and key != local_device}
+        from .usage_archive import reconcile_remote
+        reconcile_remote(runtime_dir, set(active))
         if retained != before or store["local_device"] != local_device:
             store["devices"] = retained
             store["local_device"] = local_device
@@ -154,6 +160,8 @@ def reset(runtime_dir):
     with _STORE_LOCK:
         store = load_store(runtime_dir)
         store["devices"] = {}
+        from .usage_archive import reset_remote
+        reset_remote(runtime_dir)
         return save_store(runtime_dir, store)
 
 

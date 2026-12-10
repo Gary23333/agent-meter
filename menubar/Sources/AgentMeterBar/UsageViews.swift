@@ -22,6 +22,8 @@ struct UsageView: View {
     var budget: BudgetStatus? = nil
     /// `GET /v1/sync/history`'s `usage` projection: other devices only.
     var remoteUsage: JSON? = nil
+    /// This Mac's archived history that is absent from the live ledgers.
+    var restoredUsage: JSON? = nil
     /// The space's other devices, and this Mac's own name, so the per-device
     /// card can label each machine.
     var syncDevices: [JSON] = []
@@ -35,10 +37,21 @@ struct UsageView: View {
     private var matchingRemoteUsage: JSON? {
         LocalUsage.remoteForSnapshot(remoteUsage, snapshot: snapshot, period: period)
     }
+    private var matchingRestoredUsage: JSON? {
+        LocalUsage.remoteForSnapshot(restoredUsage, snapshot: snapshot, period: period)
+    }
+    private var restoredTokens: Double {
+        matchingRestoredUsage?["periods"][period.rawValue]["totals"]["total_tokens"].double ?? 0
+    }
+    private var hasRestoredUsage: Bool {
+        restoredTokens > 0 || (matchingRestoredUsage?["periods"][period.rawValue]["images"]["count"].double ?? 0) > 0
+    }
 
     private var remoteDevices: Int { Int(matchingRemoteUsage?["periods"][period.rawValue]["device_count"].double ?? 0) }
     private var scopeDetail: String {
-        if remoteDevices > 0 { return "本机 + \(remoteDevices) 台云设备" }
+        let local = hasRestoredUsage ? "本机（含恢复历史）" : "本机"
+        if remoteDevices > 0 { return "\(local) + \(remoteDevices) 台云设备" }
+        if hasRestoredUsage { return local }
         if !syncConfigured { return "已接入 1 台本机" }
         if !syncHistoryLoaded || (remoteUsage?.isNull == false && matchingRemoteUsage == nil) {
             return "云设备用量待同步"
@@ -50,12 +63,11 @@ struct UsageView: View {
     /// other devices come from the sync projection; this machine's share is
     /// the same local-only sum the tab had before the merge.
     private var deviceTotals: [DeviceTotal] {
-        guard let remote = matchingRemoteUsage, !remote["periods"].isNull else { return [] }
-        let window = remote["periods"][period.rawValue]
-        guard !window["by_device"].array.isEmpty else { return [] }
+        if matchingRemoteUsage == nil && !hasRestoredUsage { return [] }
+        let window = matchingRemoteUsage?["periods"][period.rawValue] ?? .null
         var rows: [DeviceTotal] = []
-        let local = LocalUsage.merged(snapshot: snapshot, period: period)
-        let localImages = LocalUsage.imageUsage(snapshot: snapshot, remote: nil, period: period)?.images ?? 0
+        let local = LocalUsage.mergedAll(snapshot: snapshot, remote: nil, restored: matchingRestoredUsage, period: period)
+        let localImages = LocalUsage.imageUsage(snapshot: snapshot, remote: nil, restored: matchingRestoredUsage, period: period)?.images ?? 0
         if local != nil || localImages > 0 {
             rows.append(DeviceTotal(id: "local", name: localDeviceName.isEmpty ? "本机" : localDeviceName, isLocal: true,
                                     tokens: local?["totals"]["total_tokens"].double,
@@ -83,8 +95,9 @@ struct UsageView: View {
 
     var body: some View {
         let remote = matchingRemoteUsage
-        let usage = LocalUsage.mergedAll(snapshot: snapshot, remote: remote, period: period)
-        let images = LocalUsage.imageUsage(snapshot: snapshot, remote: remote, period: period)
+        let restored = matchingRestoredUsage
+        let usage = LocalUsage.mergedAll(snapshot: snapshot, remote: remote, restored: restored, period: period)
+        let images = LocalUsage.imageUsage(snapshot: snapshot, remote: remote, restored: restored, period: period)
         VStack(alignment: .leading, spacing: 10) {
             toolbar
 
@@ -643,6 +656,7 @@ enum LocalUsage {
     struct ImageUsage {
         let images: Double
         let remoteImages: Double
+        let restoredImages: Double
         let calls: Double?
         let costs: [String: Double]
         let localQuality: String
@@ -651,30 +665,38 @@ enum LocalUsage {
         let localDailyBuckets: [JSON]
 
         var partial: Bool { localStatus.map { $0 != "available" } ?? false }
-        var estimateBasis: String { remoteImages > 0 ? "按各设备的可用记录估算" : "\(localQuality) 档估算" }
+        var estimateBasis: String {
+            if restoredImages > 0 { return "含恢复历史；按各设备的可用记录估算" }
+            return remoteImages > 0 ? "按各设备的可用记录估算" : "\(localQuality) 档估算"
+        }
     }
 
-    static func imageUsage(snapshot: Snapshot, remote: JSON?, period: Period) -> ImageUsage? {
+    static func imageUsage(snapshot: Snapshot, remote: JSON?, restored: JSON? = nil, period: Period) -> ImageUsage? {
         let metric = snapshot.sources.first { $0.id == "codex" }?.metric("image_generation")
         let value = metric?.value ?? .null
         let localImages = value["periods"][period.rawValue]
         let syncedImages = remote?["periods"][period.rawValue]["images"] ?? .null
+        let restoredImages = restored?["periods"][period.rawValue]["images"] ?? .null
         let localCount = localImages["images"].double ?? 0
         let remoteCount = syncedImages["count"].double ?? 0
-        guard !localImages.isNull || remoteCount > 0 else { return nil }
+        let restoredCount = restoredImages["count"].double ?? 0
+        guard !localImages.isNull || remoteCount > 0 || restoredCount > 0 else { return nil }
 
         var costs: [String: Double] = [:]
-        if localCount > 0 || remoteCount == 0,
+        if localCount > 0 || (remoteCount == 0 && restoredCount == 0),
            let unit = value["currency"].string, let amount = localImages["estimated_cost"].double {
             costs[unit] = amount
         }
-        let syncedCost = syncedImages["cost"]
-        if remoteCount > 0, let unit = syncedCost["unit"].string, let amount = syncedCost["amount"].double {
-            costs[unit, default: 0] += amount
+        for projection in [syncedImages, restoredImages] {
+            let cost = projection["cost"]
+            if let unit = cost["unit"].string, let amount = cost["amount"].double {
+                costs[unit, default: 0] += amount
+            }
         }
-        // The sync projection carries image counts and estimates, but no call counts.
-        let calls = remoteCount == 0 && value["call_counts_available"].bool == true ? localImages["calls"].double : nil
-        return ImageUsage(images: localCount + remoteCount, remoteImages: remoteCount, calls: calls, costs: costs,
+        // Synced daily groups carry image counts and estimates, but no call counts.
+        let calls = remoteCount == 0 && restoredCount == 0 && value["call_counts_available"].bool == true ? localImages["calls"].double : nil
+        return ImageUsage(images: localCount + remoteCount + restoredCount,
+                          remoteImages: remoteCount, restoredImages: restoredCount, calls: calls, costs: costs,
                           localQuality: value["quality_assumption"].string ?? "high", localStatus: metric?.status,
                           localReason: metric?.reason, localDailyBuckets: localCount > 0 ? value["daily_buckets"].array : [])
     }
@@ -682,15 +704,25 @@ enum LocalUsage {
     /// Per-app totals from the same merged chain the usage tab renders, so an
     /// account card's token rows can never disagree with the tab. Keys are the
     /// group app names; callers map provider ids ("minimax_code" → "mcode").
-    static func appTotals(_ snapshot: Snapshot, period: Period) -> [String: (tokens: Double, requests: Double)] {
+    static func appTotals(_ snapshot: Snapshot, restored: JSON? = nil, period: Period) -> [String: (tokens: Double, requests: Double)] {
         if !snapshot.applicationUsage.isNull {
-            return snapshot.applicationUsage.object.compactMapValues { periods in
+            var map: [String: (tokens: Double, requests: Double)] = snapshot.applicationUsage.object.compactMapValues { periods in
                 let row = periods[period.rawValue]
                 guard let tokens = row["total_tokens"].double, let requests = row["requests"].double else { return nil }
                 return (tokens, requests)
             }
+            guard restored != nil else { return map }
+            let aligned = LocalUsage.remoteForSnapshot(restored, snapshot: snapshot, period: period)
+            let extra = mergedAll(snapshot: Snapshot(.object([String: JSON]())), remote: nil, restored: aligned, period: period)
+            for g in extra?["groups"].array ?? [] {
+                let app = Catalog.applicationID(g["app"].string ?? "其他")
+                map[app, default: (0, 0)].tokens += g["total_tokens"].double ?? 0
+                map[app, default: (0, 0)].requests += g["requests"].double ?? 0
+            }
+            return map
         }
-        guard let data = merged(snapshot: snapshot, period: period) else { return [:] }
+        let aligned = LocalUsage.remoteForSnapshot(restored, snapshot: snapshot, period: period)
+        guard let data = mergedAll(snapshot: snapshot, remote: nil, restored: aligned, period: period) else { return [:] }
         var map: [String: (tokens: Double, requests: Double)] = [:]
         for g in data["groups"].array {
             let app = Catalog.applicationID(g["app"].string ?? "其他")
@@ -773,15 +805,25 @@ enum LocalUsage {
         }
     }
 
-    /// Local usage plus the remote-only projection the backend returns as
-    /// `syncHistory["usage"]`. Remote costs are already priced by the backend
-    /// with the same local price table, so the headline cost stays one sum.
     static func mergedAll(snapshot: Snapshot, remote: JSON?, period: Period) -> JSON? {
-        let local = merged(snapshot: snapshot, period: period)
-        let window = remote?["periods"][period.rawValue] ?? .null
-        let remoteTokens = window["totals"]["total_tokens"].double ?? 0
-        let remoteRequests = window["totals"]["requests"].double ?? 0
-        guard remoteTokens > 0 || remoteRequests > 0 else { return local }
+        mergedAll(snapshot: snapshot, remote: remote, restored: nil, period: period)
+    }
+
+    /// Live local rows plus the archive delta and other devices. Each
+    /// projection is additive by construction, so no row is counted twice.
+    static func mergedAll(snapshot: Snapshot, remote: JSON?, restored: JSON?, period: Period) -> JSON? {
+        var out = addingProjection(merged(snapshot: snapshot, period: period),
+                                   window: restored?["periods"][period.rawValue] ?? .null,
+                                   source: "restored", remote: false)
+        out = addingProjection(out, window: remote?["periods"][period.rawValue] ?? .null,
+                               source: "sync", remote: true)
+        return out
+    }
+
+    private static func addingProjection(_ local: JSON?, window: JSON, source: String, remote: Bool) -> JSON? {
+        let tokens = window["totals"]["total_tokens"].double ?? 0
+        let requests = window["totals"]["requests"].double ?? 0
+        guard tokens > 0 || requests > 0 else { return local }
 
         var out = local?.object ?? [:]
         var totals = out["totals"]?.object ?? [:]
@@ -799,7 +841,7 @@ enum LocalUsage {
         var groups = out["groups"]?.array ?? []
         for group in window["groups"].array {
             var value = group.object
-            value["source"] = .string("sync")
+            value["source"] = .string(source)
             groups.append(.object(value))
         }
         out["groups"] = .array(groups)
@@ -811,12 +853,11 @@ enum LocalUsage {
             localCost[unit] = .number((localCost[unit]?.double ?? 0) + amount)
             out["local_cost"] = .object(localCost)
             var index = out["cost_index"]?.object ?? [:]
-            index["sync"] = .object(["unit": .string(unit),
+            index[source] = .object(["unit": .string(unit),
                                      "models": cost["models"],
                                      "app_models": cost["app_models"]])
             out["cost_index"] = .object(index)
 
-            // Synced daily groups have no peak split and are priced at the base rate.
             var offpeakCosts = out["local_offpeak_cost_models"]?.object ?? [:]
             var models = offpeakCosts[unit]?.object ?? [:]
             for (model, value) in cost["models"].object {
@@ -833,9 +874,14 @@ enum LocalUsage {
             if !unpriced.contains(model) { unpriced.append(model) }
         }
         out["unpriced_models"] = .array(unpriced.prefix(8).map { .string($0) })
-        out["remote_devices"] = .number(window["device_count"].double ?? 0)
-        out["remote_tokens"] = .number(remoteTokens)
-        out["remote_requests"] = .number(remoteRequests)
+        if remote {
+            out["remote_devices"] = .number(window["device_count"].double ?? 0)
+            out["remote_tokens"] = .number(tokens)
+            out["remote_requests"] = .number(requests)
+        } else {
+            out["restored_tokens"] = .number(tokens)
+            out["restored_requests"] = .number(requests)
+        }
         return .object(out)
     }
 

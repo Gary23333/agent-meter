@@ -85,6 +85,38 @@ final class ReportTests: XCTestCase {
         XCTAssertNil(ReportData.build(snapshot: snap, remote: remote, period: .today, now: Date()))
     }
 
+    func testRestoredUsageAddsDeltaWithoutBecomingARemoteDevice() throws {
+        let snap = Snapshot(try json("""
+        {"application_usage":{"codex":{"all":{"total_tokens":100,"requests":2}}},"sources":[]}
+        """))
+        let restored = try json("""
+        {"periods":{"all":{"totals":{"total_tokens":60,"requests":1,"unclassified":60},
+          "groups":[{"app":"codex","model":"gpt-5.4","total_tokens":60,"requests":1,"unclassified":60}]}}}
+        """)
+        let data = try XCTUnwrap(LocalUsage.mergedAll(snapshot: snap, remote: nil, restored: restored, period: .all))
+        XCTAssertEqual(data["totals"]["total_tokens"].double, 60)
+        XCTAssertEqual(data["restored_tokens"].double, 60)
+        XCTAssertNil(data["remote_devices"].double)
+        XCTAssertEqual(LocalUsage.appTotals(snap, restored: restored, period: .all)["codex"]?.tokens, 160)
+        XCTAssertEqual(LocalUsage.appTotals(snap, restored: restored, period: .all)["codex"]?.requests, 3)
+    }
+
+    func testRestoredImagesJoinLocalAndRemoteWithoutCallCountInference() throws {
+        let snap = try snapshot("""
+        [{"id":"codex","metrics":{"image_generation":{"status":"available","value":{"currency":"USD",
+          "call_counts_available":true,"periods":{"all":{"images":8,"calls":4,"estimated_cost":"0.4"}}}}}}]
+        """)
+        let restored = try json("""
+        {"periods":{"all":{"images":{"count":2,"cost":{"unit":"USD","amount":0.1}}}}}
+        """)
+        let usage = try XCTUnwrap(LocalUsage.imageUsage(snapshot: snap, remote: nil, restored: restored, period: .all))
+        XCTAssertEqual(usage.images, 10)
+        XCTAssertEqual(usage.restoredImages, 2)
+        XCTAssertNil(usage.calls)
+        XCTAssertEqual(usage.costs["USD"], 0.5)
+        XCTAssertTrue(usage.estimateBasis.contains("恢复历史"))
+    }
+
     func testRemoteOnlyUsageProducesShareReport() throws {
         let snap = try snapshot("[]")
         let remote = try json("""

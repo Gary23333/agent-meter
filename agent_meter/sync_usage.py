@@ -29,26 +29,62 @@ def _day(epoch):
     return datetime.fromtimestamp(float(epoch), DISPLAY_ZONE).date().isoformat()
 
 
-def remote_token_rows(store):
+def remote_token_rows(store, runtime_dir=None):
     """Remote token rows shared by rolling totals and natural comparisons."""
     local = store.get("local_device") or ""
+    live = {}
     for device, row in remote_rows(store, "rows"):
         # Older stores may have no row-level device. A conflicting id is invalid.
         if row.get("device") not in (None, device) or device == local:
             continue
-        day, model = row.get("date"), row.get("model")
-        if not isinstance(day, str) or len(day) != 10 or not isinstance(model, str) or not model:
-            continue
-        try:
-            if date.fromisoformat(day).isoformat() != day:
+        live.setdefault(device, []).append(row)
+    candidates = dict(live)
+    if runtime_dir is not None:
+        from .usage_archive import has_remote_archive, remote_sections
+        for device in set(store.get("devices") or {}) | set(live):
+            if device != local and has_remote_archive(runtime_dir, device):
+                candidates[device] = remote_sections(runtime_dir, device, "rows")
+    for device, rows in candidates.items():
+        for row in rows:
+            day, model = row.get("date"), row.get("model")
+            if not isinstance(day, str) or len(day) != 10 or not isinstance(model, str) or not model:
                 continue
-        except ValueError:
-            continue
-        yield device, row
+            try:
+                if date.fromisoformat(day).isoformat() != day:
+                    continue
+            except ValueError:
+                continue
+            yield device, row
+
+
+def restored_usage_periods(restored, runtime_dir, now, *, snapshot_at=None, fx_rate=None):
+    """The local archive delta, projected exactly like remote daily rows."""
+    store = {"schema": 1, "local_device": "local", "devices": {
+        "restored": {"rows": [dict(row, device="restored") for row in (restored or {}).get("rows") or []],
+                     "images": list((restored or {}).get("images") or []),
+                     "credits": list((restored or {}).get("credits") or [])}}}
+    if not any(store["devices"]["restored"].values()):
+        return None
+    return usage_periods(store, runtime_dir, now, snapshot_at=snapshot_at, fx_rate=fx_rate)
 
 
 def _in(date, start, end):
     return isinstance(date, str) and (start is None or start <= date) and date <= end
+
+
+def _remote_day_rows(store, name, runtime_dir):
+    live = {}
+    for device, row in remote_rows(store, name):
+        live.setdefault(device, []).append(row)
+    candidates = dict(live)
+    if runtime_dir is not None:
+        from .usage_archive import has_remote_archive, remote_sections
+        for device in set(store.get("devices") or {}) | set(live):
+            if has_remote_archive(runtime_dir, device):
+                candidates[device] = remote_sections(runtime_dir, device, name)
+    for device, rows in candidates.items():
+        for row in rows:
+            yield device, row
 
 
 def _aggregate(rows):
@@ -96,10 +132,10 @@ def _number(value):
     return value if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
 
 
-def _images(store, start, end, table):
+def _images(store, start, end, table, runtime_dir=None):
     """Remote image_gen counts in a window, priced in the local table's currency."""
     by_device, amounts = {}, {}
-    for device, row in remote_rows(store, "images"):
+    for device, row in _remote_day_rows(store, "images", runtime_dir):
         if not _in(row.get("date"), start, end):
             continue
         count = int(_number(row.get("images")))
@@ -120,10 +156,10 @@ def _images(store, start, end, table):
     return {"count": sum(by_device.values()), "cost": cost}, by_device
 
 
-def _credits(store, start, end):
+def _credits(store, start, end, runtime_dir=None):
     """Remote local-credit spend in a window, kept apart per unit."""
     out, by_device = {}, {}
-    for device, row in remote_rows(store, "credits"):
+    for device, row in _remote_day_rows(store, "credits", runtime_dir):
         if not _in(row.get("date"), start, end):
             continue
         unit = row.get("unit")
@@ -141,8 +177,8 @@ def _credits(store, start, end):
 
 def usage_periods(store, runtime_dir, now, *, snapshot_at=None, fx_rate=None):
     """Remote usage at the local snapshot's date, with unbounded history up to now."""
-    rows = list(remote_token_rows(store))
-    has_media = any(next(remote_rows(store, name), None) is not None for name in ("images", "credits"))
+    rows = list(remote_token_rows(store, runtime_dir))
+    has_media = any(next(_remote_day_rows(store, name, runtime_dir), None) is not None for name in ("images", "credits"))
     if not rows and not has_media:
         return None
     from .prices import estimate_source_cost, load_prices
@@ -193,8 +229,8 @@ def usage_periods(store, runtime_dir, now, *, snapshot_at=None, fx_rate=None):
         unmatched = group_cost.get("unmatched_models")
         if unmatched is None:
             unmatched = sorted({group["model"] for group in window["groups"] if group["total_tokens"] > 0})
-        images, device_images = _images(store, start, end, table)
-        credits, device_credits = _credits(store, start, end)
+        images, device_images = _images(store, start, end, table, runtime_dir)
+        credits, device_credits = _credits(store, start, end, runtime_dir)
         devices = set(window["devices"]) | device_images.keys()
         all_devices = sorted(devices | device_credits.keys())
         device_totals = {device: per_device.get((device, period), {}).get("totals", {}) for device in all_devices}

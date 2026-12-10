@@ -135,7 +135,10 @@ def make_server(service,token,port=8769):
                         if route.path.startswith("/v1/periods/all-devices/"):
                             from .sync_store import load_store
                             from .sync_usage import remote_token_rows
-                            remotes=[row for _,row in remote_token_rows(load_store(runtime))]
+                            from .usage_archive import restored_sections
+                            store=load_store(runtime)
+                            remotes=[row for _,row in remote_token_rows(store,runtime)]
+                            remotes.extend(restored_sections(runtime,data,store.get("local_device") or "")["rows"])
                             report=compute_period_report(data,table,now,kind,remote_usage=remotes)
                         else:
                             report=compute_period_report(data,table,now,kind)
@@ -161,10 +164,10 @@ def make_server(service,token,port=8769):
                     from .sync_store import load_store
                     store=load_store(service.config["runtime_dir"])
                 if route.path.endswith("/json"):
-                    payload=export_all_payload(data,store,_time.time()) if all_devices else export_payload(data,_time.time())
+                    payload=export_all_payload(data,store,_time.time(),runtime) if all_devices else export_payload(data,_time.time())
                     self.send_json(200,payload)
                 else:
-                    body=(export_all_csv(data,store) if all_devices else export_csv(data)).encode()
+                    body=(export_all_csv(data,store,runtime) if all_devices else export_csv(data)).encode()
                     self.send_response(200)
                     self.send_header("Content-Type","text/csv; charset=utf-8")
                     self.send_header("Content-Length",str(len(body)))
@@ -183,7 +186,8 @@ def make_server(service,token,port=8769):
                                              resolve_accounts, reward_history)
                     from .sync_payload import card_tally, quota_rows, usage_rows
                     from .sync_quota import series as local_quota_series
-                    from .sync_usage import usage_periods
+                    from .sync_usage import usage_periods, restored_usage_periods, remote_token_rows
+                    from .usage_archive import restored_sections, status as archive_status, read_error as archive_read_error
                     from .exchange_rates import rate_from
                     runtime=service.config["runtime_dir"]
                     # Remote history is available before first collection. Use
@@ -198,11 +202,17 @@ def make_server(service,token,port=8769):
                     snapshot_at=(display.get("collected_at") or {}).get("epoch_seconds")
                     if type(snapshot_at) not in (int, float) or not 0 <= snapshot_at <= now:
                         snapshot_at=None
+                    restored=restored_sections(runtime,data,local)
+                    archive=archive_status(runtime)
+                    archive["restored_rows"]=sum(len(restored[name]) for name in ("rows","images","credits"))
+                    archive["write_error"]=service.usage_archive_error or archive_read_error(runtime)
+                    rows=usage_rows(data,local)+restored["rows"]
+                    rows.extend(row for _device,row in remote_token_rows(store,runtime))
                     local_quota=quota_rows(data,now)
                     # Keyless accounts are matched by their quota for every account view.
                     accounts=resolve_accounts(store,local_quota)
                     self.send_json(200,{"schema":1,"local_device":local,
-                                        "rows":history(store,usage_rows(data,local)),
+                                        "rows":rows,
                                         "quota":quota_history(accounts,local_quota),
                                         "remote_quota":remote_quota_history(accounts),
                                         # Every known day of every account window, this
@@ -214,8 +224,11 @@ def make_server(service,token,port=8769):
                                         "credits":day_history(store,"credits"),
                                         "cards":card_history(store,card_tally(data)),
                                         "devices":device_summaries(store),
+                                        "archive":archive,
                                         "usage":usage_periods(store,runtime,now,snapshot_at=snapshot_at,
-                                                              fx_rate=rate_from(display))})
+                                                              fx_rate=rate_from(display)),
+                                        "restored_usage":restored_usage_periods(restored,runtime,now,
+                                                              snapshot_at=snapshot_at,fx_rate=rate_from(display))})
                 except Exception:
                     self.send_json(500,{"error":"sync_history_failed"})
                 return
@@ -273,6 +286,7 @@ def make_server(service,token,port=8769):
                     from .sync_payload import build_payload, quota_rows
                     from .sync_quota import record as record_quota
                     from .sync_store import set_local_device
+                    from .usage_archive import local_sections, read_error as archive_read_error
                     runtime=service.config["runtime_dir"]
                     device=body.get("device")
                     # Checked before anything is written: an invalid device must
@@ -282,6 +296,9 @@ def make_server(service,token,port=8769):
                     set_local_device(runtime,device)
                     now=service.clock()
                     data=service.get()
+                    archive_error=service.usage_archive_error or archive_read_error(runtime)
+                    if archive_error:
+                        self.send_json(503,{"error":archive_error});return
                     # Today's observations join this device's quota history. The
                     # first payload also opens the journal that every later
                     # collection fills, so the history grows between syncs too.
@@ -290,7 +307,8 @@ def make_server(service,token,port=8769):
                                                      settings_times=body.get("settings_times"),
                                                      device_name=body.get("name"),app_version=body.get("app_version"),
                                                      quota_history=history,
-                                                     rewards_ledger=service.rewards.ledger if service.rewards else None))
+                                                     rewards_ledger=service.rewards.ledger if service.rewards else None,
+                                                     archive=local_sections(runtime,device)))
                 except SourceError:
                     self.send_json(400,{"error":"invalid_sync_payload"});return
                 except Exception:
@@ -402,16 +420,23 @@ def make_server(service,token,port=8769):
                     import time as _time
                     from .sync_payload import parse_payload
                     from .sync_store import replace_device, set_local_device
+                    from .usage_archive import merge_payload
                     if not isinstance(body,dict):raise SourceError("invalid_sync_payload")
                     local_device=body.get("local_device")
+                    own=body.get("own") is True
                     if not isinstance(local_device,str) or not local_device:
                         raise SourceError("invalid_device")
                     # Validate before anything is written: a rejected payload
                     # must not repoint the local device or touch the store.
                     record=parse_payload(body.get("payload"))
+                    if own and record["device"]!=local_device:
+                        raise SourceError("invalid_device")
                     record["updated_at"]=_time.time()
                     set_local_device(service.config["runtime_dir"],local_device)
-                    replace_device(service.config["runtime_dir"],record,local_device)
+                    if own:
+                        merge_payload(service.config["runtime_dir"],record,own=True)
+                    else:
+                        replace_device(service.config["runtime_dir"],record,local_device)
                 except (SourceError,ValueError):
                     self.send_json(400,{"error":"invalid_sync_payload"});return
                 except OSError:

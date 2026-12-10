@@ -56,6 +56,12 @@ final class UsageStore {
     var budget: BudgetStatus?
     /// Login slots whose short-lived token is being renewed in a hidden window.
     var renewingSlots: Set<String> = []
+    /// Per-account, non-secret lifecycle health. Never use the global fetch
+    /// error for these states: a later successful snapshot must not erase them.
+    private(set) var sessionIssues: [String: SessionIssue] = [:]
+    var authorizingSlots: Set<String> = []
+    var disconnectingSlots: Set<String> = []
+    private(set) var sessionBackendError: String?
     var phase: Phase = .idle
     var errorMessage: String?
     var lastFetched: Date?
@@ -674,7 +680,7 @@ final class UsageStore {
                     if await client.healthy() { throw BackendError.unreachable }
                     try await ensureBackend(client)
                     await pushPreferences()
-                    await pushSessions()
+                    try await pushSessions()
                     activeFetchRevision = fetchInputsRevision
                     result = try await client.snapshot(force: force)
                 }
@@ -837,6 +843,17 @@ final class UsageStore {
 
     func session(for slot: String) -> [String: String]? { sessions[slot] }
 
+    func setSessionIssue(_ slot: String, _ issue: SessionIssue) { sessionIssues[slot] = issue }
+
+    func clearSessionIssue(_ slot: String) { sessionIssues[slot] = nil }
+
+    private func clearSessionReadIssue(_ slot: String) {
+        switch sessionIssues[slot] {
+        case .authorizationRequired?, .invalidData?, .readFailed?: clearSessionIssue(slot)
+        default: break
+        }
+    }
+
     /// Saves a custom card order (source ids) and re-renders everything.
     func setSourceOrder(_ ids: [String]?) {
         if let ids { UserDefaults.standard.set(ids, forKey: "sourceOrder") }
@@ -917,35 +934,51 @@ final class UsageStore {
         }
     }
 
-    /// Merges the non-interactively readable sessions of enabled sources into
-    /// memory and hands them to the backend. Never prompts; failed slots are
-    /// logged by ConnectionManager and left for an explicit connect action.
+    /// Merges non-interactively readable sessions and exposes every failure.
+    /// An empty scan still publishes an empty projection to clear a reused backend.
     private func reloadStoredSessions() async {
-        let stored = await ConnectionManager.shared.storedSessions()
-        guard !stored.isEmpty else { return }
-        sessions.merge(stored) { _, new in new }
-        await pushSessions()
+        let scan = await ConnectionManager.shared.storedSessions()
+        for (slot, session) in scan.sessions {
+            sessions[slot] = session
+            clearSessionReadIssue(slot)
+        }
+        for (slot, reason) in scan.failures {
+            sessions[slot] = nil
+            if reason != .notFound { setSessionIssue(slot, SessionIssue(readFailure: reason)) }
+        }
+        do { try await pushSessions() } catch { /* per-window sync error is already set */ }
+        TokenRenewer.shared.restoreStates()
     }
 
     func cacheSession(_ id: String, _ session: [String: String]?) {
         sessions[id] = session
     }
 
-    private func pushSessions() async {
+    /// Publishes the full session projection; Keychain persistence is already
+    /// committed by this point, so backend failures get their own message.
+    func pushSessions() async throws {
         guard let client else { return }
         do {
             try await client.putSessions(sessions)
             fetchInputsRevision += 1
+            sessionBackendError = nil
+        } catch {
+            sessionBackendError = "登录状态已保存，但本机后端尚未同步。"
+            NSLog("AgentMeterBar session push: %@", String(describing: error))
+            throw error
         }
-        catch { NSLog("AgentMeterBar session push: %@", String(describing: error)) }
+    }
+
+    func refreshAfterSessionChange() async {
+        await fetch(force: true)
+        await observeDreamina()
     }
 
     /// After a website login is saved or removed.
     func syncSessionsAndRefresh() {
         Task {
-            await pushSessions()
-            await fetch(force: true)
-            await observeDreamina()
+            do { try await pushSessions() } catch { /* keep the saved Keychain copy */ }
+            await refreshAfterSessionChange()
         }
     }
 

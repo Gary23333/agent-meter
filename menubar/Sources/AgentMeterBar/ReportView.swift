@@ -21,6 +21,7 @@ struct ReportView: View {
 
     private var period: Period { Period(rawValue: periodRaw) ?? .today }
     private var remoteUsage: JSON? { store.syncHistory?["usage"] }
+    private var restoredUsage: JSON? { store.syncHistory?["restored_usage"] }
     private var syncHistoryPending: Bool { store.isSyncConfigured && store.syncHistory == nil }
     /// Raw history has dated rows of its own and does not depend on the selected window's cutoff.
     private var historyExportIssue: ReportData.CoverageIssue? {
@@ -47,9 +48,9 @@ struct ReportView: View {
     }
 
     private func rebuildReport() {
-        let snapshot = store.snapshot ?? (remoteUsage?.isNull == false ? Snapshot(.object([:])) : nil)
+        let snapshot = store.snapshot ?? ((remoteUsage?.isNull == false || restoredUsage?.isNull == false) ? Snapshot(.object([:])) : nil)
         data = snapshot.flatMap {
-            ReportData.build(snapshot: $0, remote: remoteUsage, period: period,
+            ReportData.build(snapshot: $0, remote: remoteUsage, restored: restoredUsage, period: period,
                              localPending: store.snapshot == nil, syncHistoryPending: syncHistoryPending, now: Date())
         }
     }

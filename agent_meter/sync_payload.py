@@ -26,8 +26,12 @@ coverage matrix or the snapshot schema; they live in their own store
 (`agent_meter/sync_store.py`) and are served as a separate projection.
 """
 
+import base64
+import hashlib
+import json
 import math
 import time
+import zlib
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
 
@@ -67,6 +71,10 @@ MAX_REWARD_ROWS = 2000
 MAX_DAY_ROWS = 2000
 MAX_CREDIT_ROWS = 30
 MAX_CARD_EXPIRIES = 20
+MAX_ARCHIVE_ROWS = 250000
+MAX_ARCHIVE_JSON = 64 * 1024 * 1024
+# Leave room for ChaChaPoly's nonce/tag inside the service's 8 MB blob.
+MAX_PAYLOAD_BYTES = 7_500_000
 QUOTA_DAYS = 35
 REWARD_DAYS = 35
 CURRENCIES = {"USD", "CNY"}
@@ -111,6 +119,25 @@ def _text(value, limit):
 
 def _id(value, limit):
     return isinstance(value, str) and 0 < len(value) <= limit
+
+
+def _semantics(src, metric_name):
+    """Fingerprint only parser semantics, never paths, labels or measurements."""
+    entry = (src.get("metrics") or {}).get(metric_name) or {}
+    value = entry.get("value") if isinstance(entry, dict) else None
+    if not isinstance(value, dict):
+        return None
+    keys = ("coverage", "dedup_rule", "cache_semantics", "peak_split", "schema",
+            "schema_version", "unit", "quality_assumption")
+    facts = {key: value[key] for key in keys if isinstance(value.get(key), (str, int, float, bool))}
+    if not facts:
+        return None
+    raw = json.dumps(facts, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()
+    return hashlib.sha256(raw).hexdigest()[:16]
+
+
+def _observed(src, snapshot):
+    return _epoch(src.get("observed_at")) or _epoch((snapshot.get("collected_at") or {}).get("epoch_seconds"))
 
 
 def _day(value):
@@ -163,8 +190,13 @@ def usage_rows(snapshot, device):
         if not isinstance(source_id, str) or source_id.startswith("codexbar:"):
             continue
         source_app = source_id.split("#", 1)[0]
+        observed = _observed(src, snapshot)
+        semantics = _semantics(src, "tokens")
         for raw in daily:
-            app = raw.get("app") if isinstance(raw, dict) else None
+            if not isinstance(raw, dict):
+                continue
+            raw = dict(raw, source=source_id, observed_at=observed, semantics=semantics)
+            app = raw.get("app")
             row = usage_row(raw, app if _id(app, 64) else source_app, device)
             if row is not None:
                 rows.append(row)
@@ -194,6 +226,13 @@ def usage_row(raw, app, device):
     total = raw.get("total_tokens")
     row["total_tokens"] = (_count(total) if total is not None
                            else sum(row[k] for k in TOKEN_KEYS) + unclassified)
+    for key, limit in (("source", 96), ("semantics", 64)):
+        value = _text(raw.get(key), limit)
+        if value is not None:
+            row[key] = value
+    observed = _epoch(raw.get("observed_at"))
+    if observed is not None:
+        row["observed_at"] = observed
     return row
 
 
@@ -610,19 +649,65 @@ def clean_settings_times(times, settings):
             if key in settings and _is_number(value) and value >= 0}
 
 
+# --- durable usage archive -------------------------------------------------
+
+def pack_usage_archive(archive):
+    """Compress the complete local archive inside the already encrypted blob."""
+    value = {name: list((archive or {}).get(name) or []) for name in ("rows", "images", "credits")}
+    if any(len(value[name]) > MAX_ARCHIVE_ROWS for name in value):
+        raise SourceError("sync_archive_too_large")
+    raw = json.dumps({"schema": 1, **value}, ensure_ascii=False, separators=(",", ":")).encode()
+    if len(raw) > MAX_ARCHIVE_JSON:
+        raise SourceError("sync_archive_too_large")
+    return {"schema": 1, "encoding": "zlib+base64", "rows": len(value["rows"]),
+            "sha256": hashlib.sha256(raw).hexdigest(),
+            "data": base64.b64encode(zlib.compress(raw, level=9)).decode("ascii")}
+
+
+def unpack_usage_archive(payload, record):
+    """Read a new archive, or treat an older payload's rows as its archive."""
+    packed = payload.get("usage_archive")
+    if packed is None:
+        return {name: list(record.get(name) or []) for name in ("rows", "images", "credits")}
+    try:
+        if not isinstance(packed, dict) or packed.get("schema") != 1 \
+                or packed.get("encoding") != "zlib+base64" or not isinstance(packed.get("data"), str):
+            raise ValueError()
+        compressed = base64.b64decode(packed["data"], validate=True)
+        decoder = zlib.decompressobj()
+        raw = decoder.decompress(compressed, MAX_ARCHIVE_JSON + 1)
+        if len(raw) > MAX_ARCHIVE_JSON or decoder.unconsumed_tail or not decoder.eof:
+            raise ValueError()
+        value = json.loads(raw)
+        if not isinstance(value, dict) or value.get("schema") != 1 \
+                or hashlib.sha256(raw).hexdigest() != packed.get("sha256"):
+            raise ValueError()
+        rows = value.get("rows")
+        if not isinstance(rows, list) or len(rows) > MAX_ARCHIVE_ROWS:
+            raise ValueError()
+        parsed_rows = [usage_row(raw_row, raw_row.get("app") if isinstance(raw_row, dict) else "", record["device"])
+                       for raw_row in rows]
+        if any(row is None for row in parsed_rows):
+            raise ValueError()
+        images = _parse_list(value, "images", MAX_ARCHIVE_ROWS, _parse_image)
+        credits = _parse_list(value, "credits", MAX_ARCHIVE_ROWS, _parse_credit_usage)
+        return {"rows": parsed_rows, "images": images, "credits": credits}
+    except (ValueError, TypeError, zlib.error, UnicodeDecodeError, json.JSONDecodeError):
+        raise SourceError("invalid_sync_archive") from None
+
+
 # --- assembly --------------------------------------------------------------
 
 def build_payload(snapshot, device, settings=None, now=None, *, device_name=None, app_version=None,
-                  quota_history=None, rewards_ledger=None, settings_times=None):
+                  quota_history=None, rewards_ledger=None, settings_times=None, archive=None):
     """The redacted payload this device is willing to upload."""
     if not isinstance(device, str) or not device or len(device) > MAX_DEVICE:
         raise SourceError("invalid_device")
     if now is None:
         now = time.time()
-    rows = usage_rows(snapshot, device)
+    rows = list((archive or {}).get("rows") or []) if archive is not None else usage_rows(snapshot, device)
     if len(rows) > MAX_ROWS:
-        # Keep the most recent days: an old day is worth less than a payload
-        # the service will accept.
+        # Compatibility projection only. The complete archive travels separately.
         rows = sorted(rows, key=lambda r: (r["date"], r["app"], r["model"]))[-MAX_ROWS:]
     payload = {
         "schema": SYNC_SCHEMA,
@@ -647,10 +732,15 @@ def build_payload(snapshot, device, settings=None, now=None, *, device_name=None
         payload["quota_history"] = history
     for key, value in (("accounts", account_rows(snapshot, now)),
                        ("rewards", reward_rows(rewards_ledger, now)),
-                       ("images", image_rows(snapshot)),
-                       ("credits", credit_rows(snapshot))):
+                       ("images", list((archive or {}).get("images") or []) if archive is not None else image_rows(snapshot)),
+                       ("credits", list((archive or {}).get("credits") or []) if archive is not None else credit_rows(snapshot))):
         if value:
             payload[key] = value
+    if archive is not None:
+        payload["usage_archive"] = pack_usage_archive(archive)
+        encoded = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode()
+        if len(encoded) > MAX_PAYLOAD_BYTES:
+            raise SourceError("sync_archive_too_large")
     return payload
 
 
@@ -877,4 +967,5 @@ def parse_payload(payload):
     if version is not None:
         record["app_version"] = version
     record["generated_at"] = _epoch(payload.get("generated_at"))
+    record["archive"] = unpack_usage_archive(payload, record)
     return record

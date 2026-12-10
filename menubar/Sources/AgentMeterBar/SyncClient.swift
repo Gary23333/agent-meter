@@ -307,7 +307,7 @@ protocol SyncBackend {
     func syncPayload(localDevice: String, name: String, appVersion: String,
                      settings: SyncSettings) async throws -> Data
     /// Hands a payload decrypted from the service to the backend.
-    func importSync(localDevice: String, payload: Data) async throws
+    func importSync(localDevice: String, payload: Data, own: Bool) async throws
     func reconcileSync(localDevice: String, manifest: [SyncDeviceManifest], imported: Set<String>) async throws
 }
 
@@ -325,6 +325,7 @@ enum SyncDeviceRemoval: Equatable {
 /// What one sync round did.
 struct SyncReport: Equatable {
     var uploaded = false
+    var restoredOwnArchive = false
     var importedDevices: [String] = []
     /// Devices whose blob could not be read or handed over. One bad blob
     /// must not cost the whole round.
@@ -394,6 +395,15 @@ struct SyncRunner {
         return out
     }
 
+    /// Opens this device's previous blob for archive restoration. A manifest
+    /// entry that cannot be read aborts the round rather than letting an empty
+    /// upload replace the only cloud copy.
+    func ownPayload(from manifest: [SyncDeviceManifest]) async throws -> Data? {
+        guard manifest.contains(where: { $0.deviceID == deviceID }) else { return nil }
+        let sealed = try await transport.blob(spaceID: keys.spaceID, deviceID: deviceID, token: keys.authToken)
+        return try keys.open(sealed)
+    }
+
     /// The devices that have a blob in this space.
     func devices() async throws -> [SyncDeviceManifest] {
         try await transport.manifest(spaceID: keys.spaceID, token: keys.authToken)
@@ -409,17 +419,17 @@ struct SyncCoordinator {
     var deviceName = ""
     var appVersion = ""
 
-    /// One full round: upload, then pull every other device's payload.
+    /// One full round: restore archives before creating and uploading a payload.
     func run() async throws -> SyncReport {
         var report = SyncReport()
-        let payload = try await backend.syncPayload(localDevice: runner.deviceID, name: deviceName,
-                                                     appVersion: appVersion, settings: settings)
-        report.localQuotaRows = Self.count(payload, "quota")
-        try await runner.upload(payload)
-        report.uploaded = true
-        // One manifest read for the whole round.
+        // Read the manifest before restoration, then refresh it after upload
+        // so reconciliation always includes this device's newly created blob.
         let manifest = try await runner.devices()
         report.devices = manifest.count
+        if let own = try await runner.ownPayload(from: manifest) {
+            try await backend.importSync(localDevice: runner.deviceID, payload: own, own: true)
+            report.restoredOwnArchive = true
+        }
         let payloads = try await runner.remotePayloads(from: manifest)
         for device in manifest.map(\.deviceID).sorted() where device != runner.deviceID {
             guard let plain = payloads[device] else {
@@ -427,7 +437,7 @@ struct SyncCoordinator {
                 continue
             }
             do {
-                try await backend.importSync(localDevice: runner.deviceID, payload: plain)
+                try await backend.importSync(localDevice: runner.deviceID, payload: plain, own: false)
                 report.importedDevices.append(device)
                 let quota = Self.count(plain, "quota")
                 if quota > 0 {
@@ -444,7 +454,14 @@ struct SyncCoordinator {
                 report.failedDevices.append(device)
             }
         }
-        try await backend.reconcileSync(localDevice: runner.deviceID, manifest: manifest,
+        let payload = try await backend.syncPayload(localDevice: runner.deviceID, name: deviceName,
+                                                     appVersion: appVersion, settings: settings)
+        report.localQuotaRows = Self.count(payload, "quota")
+        try await runner.upload(payload)
+        report.uploaded = true
+        let updatedManifest = try await runner.devices()
+        report.devices = updatedManifest.count
+        try await backend.reconcileSync(localDevice: runner.deviceID, manifest: updatedManifest,
                                         imported: Set(report.importedDevices))
         // Oldest upload first, so the store reads the newest change last.
         report.remoteSettings.sort { $0.generatedAt < $1.generatedAt }

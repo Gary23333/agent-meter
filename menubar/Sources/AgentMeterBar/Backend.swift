@@ -329,13 +329,13 @@ struct BackendClient {
     }
 
     /// Hands a payload decrypted from the sync service to the backend
-    /// (PUT /v1/sync/import). The backend keeps it as another device's rows.
-    func importSync(localDevice: String, payload: Data) async throws {
+    /// (PUT /v1/sync/import). Own payloads restore only the usage archive.
+    func importSync(localDevice: String, payload: Data, own: Bool = false) async throws {
         var r = try request("v1/sync/import", method: "PUT", timeout: 60)
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let object = try JSONSerialization.jsonObject(with: payload)
         r.httpBody = try JSONSerialization.data(withJSONObject: ["local_device": localDevice,
-                                                                 "payload": object])
+                                                                 "payload": object, "own": own])
         let data: Data, resp: URLResponse
         do { (data, resp) = try await Self.session.data(for: r) } catch { throw BackendError.unreachable }
         guard let http = resp as? HTTPURLResponse else { throw BackendError.invalidResponse }

@@ -85,6 +85,7 @@ struct SyncPairingView: View {
                     pairingCard
                 } else {
                     overview
+                    archiveOverview
                     deviceList
                     preferences
                 }
@@ -171,6 +172,31 @@ struct SyncPairingView: View {
             if let message = store.syncMessage {
                 Text(message).font(.callout).themeForeground(.secondary)
                     .fixedSize(horizontal: false, vertical: true).accessibilityIdentifier("syncResult")
+            }
+        }
+    }
+
+    @ViewBuilder private var archiveOverview: some View {
+        if let archive = store.syncHistory?["archive"], !archive.isNull {
+            Card {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("用量持久化", systemImage: "archivebox.fill")
+                        .font(.headline).themeForeground()
+                    let rows = archive["rows"].double ?? 0
+                    let oldest = archive["oldest_day"].string
+                    let newest = archive["newest_day"].string
+                    Text("\(Int(rows)) 行本机归档" + (oldest.map { " · \($0)" } ?? "") + (newest.map { " 至 \($0)" } ?? ""))
+                        .font(.callout).themeForeground(.secondary)
+                    if let restored = archive["restored_rows"].double, restored > 0 {
+                        Text("当前从归档补回 \(Int(restored)) 行历史，不与实时用量重复计算。")
+                            .font(.caption).foregroundStyle(store.theme.accent[0])
+                    }
+                    if let error = archive["write_error"].string {
+                        Text(error).font(.caption).foregroundStyle(.orange)
+                    }
+                    Text("删除被统计 App 或其日志不会清除已归档用量。重装后可从加密云记录恢复；若钥匙串与所有配对设备都丢失，服务端无法解密。")
+                        .font(.caption).themeForeground(.tertiary).fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }

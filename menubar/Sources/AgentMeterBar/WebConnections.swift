@@ -125,6 +125,7 @@ struct WebProvider: Identifiable {
 
     /// Providers whose captured token is short-lived: their login window keeps a
     /// persistent website store, so a hidden window can renew it later.
+    static let persistentWebsiteStores: Set<String> = ["trae_cn"]
     static let autoRenew: Set<String> = ["trae_cn"]
 
     static func isAutoRenew(_ slot: String) -> Bool {
@@ -135,18 +136,47 @@ struct WebProvider: Identifiable {
     /// store so cookies survive launches; the captured token still leaves only
     /// through the Keychain.
     static func dataStore(forSlot slot: String) -> WKWebsiteDataStore {
-        guard isAutoRenew(slot) else { return .nonPersistent() }
+        guard persistentWebsiteStores.contains(ConnectionManager.provider(ofSlot: slot)) else { return .nonPersistent() }
         return WKWebsiteDataStore(forIdentifier: storeID(for: slot))
     }
 
+    private static func storeKey(for slot: String) -> String { "webStoreUUID." + slot }
+
     /// Persistent stores are keyed by UUID, so one is minted per slot and kept
     /// in UserDefaults to recognise the same account's cookies on every launch.
-    static func storeID(for slot: String) -> UUID {
-        let key = "webStoreUUID." + slot
-        if let raw = UserDefaults.standard.string(forKey: key), let uuid = UUID(uuidString: raw) { return uuid }
+    static func storeID(for slot: String, defaults: UserDefaults = .standard) -> UUID {
+        if let existing = existingStoreID(for: slot, defaults: defaults) { return existing }
         let uuid = UUID()
-        UserDefaults.standard.set(uuid.uuidString, forKey: key)
+        defaults.set(uuid.uuidString, forKey: storeKey(for: slot))
         return uuid
+    }
+
+    /// Cleanup must never create a website store just to delete it.
+    static func existingStoreID(for slot: String, defaults: UserDefaults = .standard) -> UUID? {
+        guard let raw = defaults.string(forKey: storeKey(for: slot)) else { return nil }
+        return UUID(uuidString: raw)
+    }
+
+    static func clearStoreID(for slot: String, defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: storeKey(for: slot))
+    }
+
+    /// WebKit's network process can release a store shortly after its last
+    /// WebView/cookie writer goes away. Retry only that asynchronous handoff;
+    /// a final failure keeps the disconnect pending and the UUID retryable.
+    @MainActor
+    static func removeDataStore(identifier: UUID) async throws {
+        var lastError: Error?
+        for attempt in 0..<4 {
+            do {
+                try await WKWebsiteDataStore.remove(forIdentifier: identifier)
+                return
+            } catch {
+                lastError = error
+                if attempt < 3 { try? await Task.sleep(for: .milliseconds(150)) }
+            }
+        }
+        if let lastError { throw lastError }
     }
 
     /// Pages a hidden window tries, in order, until one re-triggers the API call.
@@ -159,12 +189,20 @@ struct WebProvider: Identifiable {
 
 /// Owns stored sessions and keeps the backend in sync with them. Each login
 /// is a Keychain slot: "qoder" for the first account, "qoder#2"... for more.
+enum ConnectionSaveFailure: Error {
+    case disconnectInProgress
+    case staleCompletion
+}
+
 @MainActor
 final class ConnectionManager {
     static let shared = ConnectionManager()
     static let maxAccounts = 5
+    private nonisolated static let pendingDisconnectKey = "webDisconnectPendingSlots"
     private var windows: [String: NSWindow] = [:]
+    private var loginModels: [String: WebLoginModel] = [:]
     private var connectionsWindow: NSWindow?
+    private var generations = SessionGeneration()
 
     nonisolated static func provider(ofSlot slot: String) -> String {
         String(slot.split(separator: "#", maxSplits: 1).first ?? Substring(slot))
@@ -174,9 +212,27 @@ final class ConnectionManager {
         slot.split(separator: "#").dropFirst().first.flatMap { Int($0) } ?? 1
     }
 
-    /// Saved slots for a provider, in the order the backend numbers them.
+    nonisolated static func pendingDisconnects(defaults: UserDefaults = .standard) -> Set<String> {
+        Set(defaults.stringArray(forKey: pendingDisconnectKey) ?? [])
+    }
+
+    nonisolated static func setDisconnectPending(_ slot: String, _ pending: Bool,
+                                                  defaults: UserDefaults = .standard) {
+        var slots = pendingDisconnects(defaults: defaults)
+        if pending { slots.insert(slot) } else { slots.remove(slot) }
+        defaults.set(slots.sorted(), forKey: pendingDisconnectKey)
+    }
+
+    nonisolated static func connectedSlots(_ slots: [String], pending: Set<String>) -> [String] {
+        slots.filter { !pending.contains($0) }
+    }
+
+    func isDisconnectPending(_ slot: String) -> Bool { Self.pendingDisconnects().contains(slot) }
+
+    /// Saved slots plus accounts whose disconnect still needs cleanup.
     func slots(for provider: String) -> [String] {
-        SessionKeychain.slots().filter { Self.provider(ofSlot: $0) == provider }
+        let all = Set(SessionKeychain.slots()).union(Self.pendingDisconnects())
+        return all.filter { Self.provider(ofSlot: $0) == provider }
             .sorted { Self.order(ofSlot: $0) < Self.order(ofSlot: $1) }
     }
 
@@ -184,7 +240,7 @@ final class ConnectionManager {
     func slot(forSourceID id: String) -> String? {
         let provider = Self.provider(ofSlot: id)
         let index = Self.order(ofSlot: id) - 1
-        let list = slots(for: provider)
+        let list = Self.connectedSlots(slots(for: provider), pending: Self.pendingDisconnects())
         return list.indices.contains(index) ? list[index] : nil
     }
 
@@ -202,54 +258,114 @@ final class ConnectionManager {
     /// from the detached startup task.
     nonisolated static func enabledProviders(defaults: UserDefaults = .standard) -> Set<String> {
         var ids = Set(WebProvider.all.map(\.id) + WebProvider.apiKeyProviders.map(\.id))
-        // UsageStore.claudeEnabled persists "claudeEnabled" (defaults to true).
         if defaults.object(forKey: "claudeEnabled") as? Bool == false { ids.remove("claude") }
         return ids
     }
 
-    /// Startup read list: known providers only, disabled sources skipped, so a
-    /// stale slot of an off source can never trigger a Keychain read/prompt.
+    /// Disabled sources and partially disconnected accounts are never restored.
     nonisolated static func startupSlots(_ slots: [String], defaults: UserDefaults = .standard) -> [String] {
         let enabled = enabledProviders(defaults: defaults)
-        return slots.filter { enabled.contains(provider(ofSlot: $0)) }
+        let pending = pendingDisconnects(defaults: defaults)
+        return slots.filter { enabled.contains(provider(ofSlot: $0)) && !pending.contains($0) }
     }
 
-    /// Off the main thread. Reads only enabled sources and never interacts:
-    /// slots that need authorization (or a locked keychain) are logged and
-    /// left for an explicit user connect action, so startup shows no prompt.
-    nonisolated func storedSessions() async -> [String: [String: String]] {
-        // Development builds are signed differently from the installed app, so reading its Keychain items would
-        // raise a password prompt; AGENT_METER_NO_KEYCHAIN=1 skips them (those sources then simply stay empty).
-        if ProcessInfo.processInfo.environment["AGENT_METER_NO_KEYCHAIN"] == "1" { return [:] }
+    /// Startup never prompts. Every read failure is returned for per-slot UI.
+    nonisolated func storedSessions() async -> StoredSessionScan {
+        if ProcessInfo.processInfo.environment["AGENT_METER_NO_KEYCHAIN"] == "1" { return StoredSessionScan() }
         return await Task.detached {
-            var out: [String: [String: String]] = [:]
+            var scan = StoredSessionScan()
             for slot in Self.startupSlots(SessionKeychain.slots()) {
                 switch SessionKeychain.loadResult(slot) {
                 case .success(let session):
-                    out[slot] = session
+                    scan.sessions[slot] = session
                 case .failure(let reason):
+                    scan.failures[slot] = reason
                     NSLog("AgentMeterBar keychain: slot %@ not loaded at startup: %@", slot, reason.logDescription)
                 }
             }
-            return out
+            return scan
         }.value
     }
 
-    func save(_ slot: String, _ session: [String: String]) {
-        SessionKeychain.save(slot, session)
-        UsageStore.shared.cacheSession(slot, session)
-        UsageStore.shared.syncSessionsAndRefresh()
+    func generation(for slot: String) -> Int { generations.current(slot) }
+
+    func save(_ slot: String, _ session: [String: String], expectedGeneration: Int? = nil) throws {
+        guard !isDisconnectPending(slot), !UsageStore.shared.disconnectingSlots.contains(slot) else {
+            throw ConnectionSaveFailure.disconnectInProgress
+        }
+        if let expectedGeneration, !generations.accepts(expectedGeneration, for: slot) {
+            throw ConnectionSaveFailure.staleCompletion
+        }
+        do {
+            try SessionSaveCoordinator(
+                persist: { try SessionKeychain.save(slot, session) },
+                cache: { UsageStore.shared.cacheSession(slot, session) },
+                publish: { UsageStore.shared.syncSessionsAndRefresh() }
+            ).save()
+            UsageStore.shared.clearSessionIssue(slot)
+        } catch let error as SessionWriteFailure {
+            UsageStore.shared.setSessionIssue(slot, .saveFailed)
+            throw error
+        }
     }
 
-    /// The stored session fields of one slot. Interactive Keychain read: only
-    /// for explicit user actions (connect / save), never at startup; macOS may
-    /// ask the user to authorize here, which is the intended place for it.
-    func session(for slot: String) -> [String: String]? { SessionKeychain.load(slot) }
+    /// Explicit, user-initiated interactive Keychain recovery.
+    func recoverAuthorization(_ slot: String) async {
+        let store = UsageStore.shared
+        guard !isDisconnectPending(slot), !store.authorizingSlots.contains(slot) else { return }
+        let expected = generations.current(slot)
+        store.authorizingSlots.insert(slot)
+        defer { store.authorizingSlots.remove(slot) }
+        let result = await Task.detached { SessionKeychain.loadInteractiveResult(slot) }.value
+        guard generations.accepts(expected, for: slot), !isDisconnectPending(slot) else { return }
+        switch result {
+        case .success(let session):
+            store.cacheSession(slot, session)
+            store.clearSessionIssue(slot)
+            store.syncSessionsAndRefresh()
+        case .failure(let reason):
+            store.setSessionIssue(slot, SessionIssue(readFailure: reason))
+        }
+    }
 
-    func disconnect(_ slot: String) {
-        SessionKeychain.delete(slot)
-        UsageStore.shared.cacheSession(slot, nil)
-        UsageStore.shared.syncSessionsAndRefresh()
+    /// Stops use immediately, then attempts every cleanup and leaves a durable
+    /// pending marker so a partial disconnect cannot be restored next launch.
+    @discardableResult
+    func disconnect(_ slot: String) async -> Bool {
+        let store = UsageStore.shared
+        guard !store.disconnectingSlots.contains(slot) else { return false }
+        Self.setDisconnectPending(slot, true)
+        store.disconnectingSlots.insert(slot)
+        _ = generations.advance(slot)
+        defer { store.disconnectingSlots.remove(slot) }
+
+        await TokenRenewer.shared.stop(slot: slot)
+        closeLoginWindow(slot)
+        store.cacheSession(slot, nil)
+        var failed = false
+
+        do { try await store.pushSessions() } catch { failed = true }
+        do { try SessionKeychain.delete(slot) } catch { failed = true }
+
+        if let uuid = WebProvider.existingStoreID(for: slot) {
+            do {
+                try await WebProvider.removeDataStore(identifier: uuid)
+                WebProvider.clearStoreID(for: slot)
+            } catch {
+                NSLog("AgentMeterBar website store removal failed for %@: %@", slot, String(describing: error))
+                failed = true
+            }
+        }
+        TokenRenewer.clearMetadata(for: slot)
+
+        if failed {
+            store.setSessionIssue(slot, .disconnectFailed)
+        } else {
+            Self.setDisconnectPending(slot, false)
+            store.clearSessionIssue(slot)
+        }
+        await store.refreshAfterSessionChange()
+        return !failed
     }
 
     func showConnections() {
@@ -266,23 +382,36 @@ final class ConnectionManager {
         connectionsWindow?.makeKeyAndOrderFront(nil)
     }
 
+    private func closeLoginWindow(_ slot: String) {
+        loginModels[slot]?.dispose()
+        loginModels[slot] = nil
+        windows[slot]?.contentView = nil
+        windows[slot]?.close()
+        windows[slot] = nil
+    }
+
     /// Re-login an existing account (slot) or add a new one (slot nil).
     func login(_ provider: WebProvider, slot existing: String? = nil) {
-        guard let slot = existing ?? nextSlot(for: provider.id) else { return }
+        guard let slot = existing ?? nextSlot(for: provider.id), !isDisconnectPending(slot) else { return }
         if let w = windows[slot] { NSApp.activate(ignoringOtherApps: true); w.makeKeyAndOrderFront(nil); return }
+        let expectedGeneration = generations.advance(slot)
         let label = existing.flatMap { UsageStore.shared.session(for: $0)?["label"] }
             ?? (slot == provider.id ? "" : "账号 \(Self.order(ofSlot: slot))")
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 760),
                               styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
         window.title = "登录 " + Catalog.brand(provider.id).name
         window.isReleasedWhenClosed = false
-        let model = WebLoginModel(provider: provider, slot: slot, label: label)
-        window.contentView = NSHostingView(rootView: WebLoginView(model: model) { [weak self, weak window] in
+        let model = WebLoginModel(provider: provider, slot: slot, label: label, generation: expectedGeneration)
+        window.contentView = NSHostingView(rootView: WebLoginView(model: model) { [weak self, weak window, weak model] in
+            model?.dispose()
+            window?.contentView = nil
             window?.close()
             self?.windows[slot] = nil
+            self?.loginModels[slot] = nil
         })
         window.center()
         windows[slot] = window
+        loginModels[slot] = model
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
     }
@@ -353,6 +482,7 @@ enum AuthCapture {
 final class WebLoginModel: NSObject, WKScriptMessageHandler {
     let provider: WebProvider
     let slot: String
+    let generation: Int
     var label: String
     let webView: WKWebView
     var capturedToken: String?
@@ -365,10 +495,11 @@ final class WebLoginModel: NSObject, WKScriptMessageHandler {
     var status = "请在下方完成登录，然后点「完成连接」。"
     var saving = false
 
-    init(provider: WebProvider, slot: String, label: String) {
+    init(provider: WebProvider, slot: String, label: String, generation: Int) {
         self.provider = provider
         self.slot = slot
         self.label = label
+        self.generation = generation
         let config = WKWebViewConfiguration()
         // Auto-renew providers keep their website cookies on disk so a hidden
         // window can renew later; the token still leaves only via the Keychain.
@@ -388,6 +519,16 @@ final class WebLoginModel: NSObject, WKScriptMessageHandler {
                                                                     injectionTime: .atDocumentStart, forMainFrameOnly: false))
         }
         web.load(URLRequest(url: provider.loginURL))
+    }
+
+    func dispose() {
+        webView.stopLoading()
+        if provider.discovers {
+            webView.configuration.userContentController.removeScriptMessageHandler(forName: DreaminaDiscovery.handlerName)
+        }
+        if provider.tokenCapture != nil {
+            webView.configuration.userContentController.removeScriptMessageHandler(forName: "agentMeterAuth")
+        }
     }
 
     nonisolated func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -472,9 +613,14 @@ final class WebLoginModel: NSObject, WKScriptMessageHandler {
         if provider.discovers, let dir = UsageStore.shared.projectDirectory {
             discovery.write(to: dir.appendingPathComponent(".runtime/dreamina-discovery.json"))
         }
-        ConnectionManager.shared.save(slot, session)
-        TokenRenewer.shared.reset(slot: slot)
-        return true
+        do {
+            try ConnectionManager.shared.save(slot, session, expectedGeneration: generation)
+            TokenRenewer.shared.reset(slot: slot)
+            return true
+        } catch {
+            status = "无法保存到钥匙串，请重试。输入和原登录均已保留。"
+            return false
+        }
     }
 }
 
@@ -542,6 +688,9 @@ struct ConnectionsView: View {
             VStack(alignment: .leading, spacing: 12) {
                 Text("API 密钥").font(.system(size: 14, weight: .semibold))
                 Card { apiKeySection }
+                if let error = store.sessionBackendError {
+                    Text(error).font(.system(size: 11)).foregroundStyle(.orange)
+                }
                 Text("需要网页登录的来源").font(.system(size: 14, weight: .semibold)).padding(.top, 4)
                 Text("每个来源最多 \(ConnectionManager.maxAccounts) 个账号；不同账号的余额分开显示，不会相加。")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
@@ -556,11 +705,14 @@ struct ConnectionsView: View {
         .themedRoot(store.theme)
         .onAppear(perform: reload)
         .onChange(of: store.snapshot?.collectedAt) { _, _ in reload() }
+        .onChange(of: store.disconnectingSlots) { _, _ in reload() }
     }
 
     private func reload() {
         slots = Dictionary(uniqueKeysWithValues: WebProvider.all.map { ($0.id, ConnectionManager.shared.slots(for: $0.id)) })
-        savedKeys = Set(WebProvider.apiKeyProviders.map(\.id).filter { SessionKeychain.exists($0) })
+        savedKeys = Set(WebProvider.apiKeyProviders.map(\.id).filter {
+            SessionKeychain.exists($0) || ConnectionManager.shared.isDisconnectPending($0)
+        })
     }
 
     /// Keys are written to the Keychain and only ever sent to the local backend.
@@ -576,9 +728,15 @@ struct ConnectionsView: View {
                 }
                 Spacer()
                 if savedKeys.contains(p.id) {
-                    StatusPill(status: source?.status ?? "not_provided",
-                               text: source.map { $0.status == "available" ? "已连接" : Catalog.statusLabel($0.status) } ?? "已保存")
-                        .help(Catalog.reason(source?.reason))
+                    if ConnectionManager.shared.isDisconnectPending(p.id) {
+                        StatusPill(status: "error", text: "断开未完成")
+                    } else if let issue = store.sessionIssues[p.id] {
+                        StatusPill(status: "error", text: issue.title).help(issue.detail)
+                    } else {
+                        StatusPill(status: source?.status ?? "not_provided",
+                                   text: source.map { $0.status == "available" ? "已连接" : Catalog.statusLabel($0.status) } ?? "已保存")
+                            .help(Catalog.reason(source?.reason))
+                    }
                 }
             }
             HStack {
@@ -589,7 +747,7 @@ struct ConnectionsView: View {
                         .textFieldStyle(.roundedBorder)
                 }
                 Button("保存") {
-                    var previous = ConnectionManager.shared.session(for: p.id) ?? [:]
+                    let previous = store.session(for: p.id) ?? [:]
                     var session: [String: String] = [:]
                     for f in p.fields {
                         let value = (apiKeys[p.id + "." + f.field] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -602,22 +760,37 @@ struct ConnectionsView: View {
                         guard !value.contains("\n"), value.count < 512 else { return }
                         session[f.field] = value
                     }
-                    ConnectionManager.shared.save(p.id, session)
-                    for f in p.fields { apiKeys[p.id + "." + f.field] = "" }
-                    reload()
+                    do {
+                        try ConnectionManager.shared.save(p.id, session)
+                        for f in p.fields { apiKeys[p.id + "." + f.field] = "" }
+                        manualError[p.id] = nil
+                        reload()
+                    } catch {
+                        manualError[p.id] = "无法保存到钥匙串，请重试；输入已保留。"
+                    }
                 }
                 .disabled(p.fields.contains { !$0.optional && (apiKeys[p.id + "." + $0.field] ?? "").trimmingCharacters(in: .whitespaces).isEmpty })
                 if savedKeys.contains(p.id) {
-                    Button("清除", role: .destructive) { ConnectionManager.shared.disconnect(p.id); reload() }
+                    Button(ConnectionManager.shared.isDisconnectPending(p.id) ? "重试清除" : "清除", role: .destructive) {
+                        Task {
+                            await ConnectionManager.shared.disconnect(p.id)
+                            reload()
+                        }
+                    }
+                    .disabled(store.disconnectingSlots.contains(p.id))
                 }
             }
             .controlSize(.small)
+            if let error = manualError[p.id] {
+                Text(error).font(.system(size: 11)).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
     @ViewBuilder private func section(_ p: WebProvider) -> some View {
         let brand = Catalog.brand(p.id)
         let list = slots[p.id] ?? []
+        let connectedList = ConnectionManager.connectedSlots(list, pending: ConnectionManager.pendingDisconnects())
         HStack(spacing: 10) {
             BrandBadge(brand: brand, icon: AppLauncher.icon(for: p.id, in: store.snapshot))
             VStack(alignment: .leading, spacing: 2) {
@@ -628,14 +801,25 @@ struct ConnectionsView: View {
         }
         ForEach(Array(list.enumerated()), id: \.element) { index, slot in
             // The backend numbers accounts by this order: "qoder", "qoder#2"...
-            let sourceID = index == 0 ? p.id : p.id + "#" + String(index + 1)
-            let source = store.snapshot?.sources.first { $0.id == sourceID }
+            let sourceID = connectedList.firstIndex(of: slot).map { $0 == 0 ? p.id : p.id + "#" + String($0 + 1) }
+            let source = sourceID.flatMap { id in store.snapshot?.sources.first { $0.id == id } }
+            let issue = store.sessionIssues[slot]
+            let pending = ConnectionManager.shared.isDisconnectPending(slot)
             HStack(spacing: 8) {
                 Image(systemName: "person.crop.circle.fill").foregroundStyle(brand.tint)
                 Text(source?.accountLabel ?? store.session(for: slot)?["label"] ?? "账号 \(index + 1)")
                     .font(.system(size: 12, weight: .medium))
-                if store.renewingSlots.contains(slot) {
+                if store.disconnectingSlots.contains(slot) {
+                    StatusPill(status: "loading", text: "断开清理中…")
+                } else if store.authorizingSlots.contains(slot) {
+                    StatusPill(status: "loading", text: "钥匙串授权中…")
+                } else if store.renewingSlots.contains(slot) {
                     StatusPill(status: "loading", text: "自动续期中…")
+                } else if pending {
+                    StatusPill(status: "error", text: "断开未完成")
+                        .help("部分本机数据尚未清理，可重试断开。")
+                } else if let issue {
+                    StatusPill(status: "error", text: issue.title).help(issue.detail)
                 } else if p.backendManaged {
                     StatusPill(status: source?.status ?? "not_provided",
                                text: source.map { $0.status == "available" ? "已连接" : Catalog.statusLabel($0.status) } ?? "已保存")
@@ -644,9 +828,30 @@ struct ConnectionsView: View {
                     StatusPill(status: "available", text: "已保存")
                 }
                 Spacer()
-                Button("重新登录") { ConnectionManager.shared.login(p, slot: slot) }
-                Button("断开", role: .destructive) { ConnectionManager.shared.disconnect(slot); reload() }
+                if pending {
+                    Button("重试断开") {
+                        Task {
+                            await ConnectionManager.shared.disconnect(slot)
+                            reload()
+                        }
+                    }
+                } else {
+                    if case .authorizationRequired? = issue {
+                        Button("授权读取") { Task { await ConnectionManager.shared.recoverAuthorization(slot) } }
+                    }
+                    if canRetryRenewal(issue, slot: slot) {
+                        Button("重试续期") { Task { await TokenRenewer.shared.retryNow(slot) } }
+                    }
+                    Button("重新登录") { ConnectionManager.shared.login(p, slot: slot) }
+                    Button("断开", role: .destructive) {
+                        Task {
+                            await ConnectionManager.shared.disconnect(slot)
+                            reload()
+                        }
+                    }
+                }
             }
+            .disabled(store.disconnectingSlots.contains(slot))
             .controlSize(.small)
         }
         HStack {
@@ -676,6 +881,14 @@ struct ConnectionsView: View {
         }
     }
 
+    private func canRetryRenewal(_ issue: SessionIssue?, slot: String) -> Bool {
+        guard WebProvider.isAutoRenew(slot) else { return false }
+        switch issue {
+        case .renewalRetryScheduled?, .renewalPaused?, .renewalSaveFailed?: return true
+        default: return false
+        }
+    }
+
     /// Typed keys become one more account of this provider.
     private func saveManual(_ p: WebProvider, _ manual: WebProvider.ManualEntry, list: [String]) {
         var session = ["user_agent": WebProvider.userAgent]
@@ -694,8 +907,13 @@ struct ConnectionsView: View {
         }
         let used = Set(list.map(ConnectionManager.order(ofSlot:)))
         guard let n = (1...ConnectionManager.maxAccounts).first(where: { !used.contains($0) }) else { return }
-        ConnectionManager.shared.save(n == 1 ? p.id : p.id + "#\(n)", session)
-        for f in manual.fields { pastedTokens[p.id + "." + f.field] = "" }
-        reload()
+        do {
+            try ConnectionManager.shared.save(n == 1 ? p.id : p.id + "#\(n)", session)
+            for f in manual.fields { pastedTokens[p.id + "." + f.field] = "" }
+            manualError[p.id] = nil
+            reload()
+        } catch {
+            manualError[p.id] = "无法保存到钥匙串，请重试；输入已保留。"
+        }
     }
 }

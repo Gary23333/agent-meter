@@ -1,5 +1,11 @@
 # Agent 用量菜单栏应用共享知识
 
+2026-12-10 v0.14.0 登录持久化与历史用量归档：
+- **登录持久化 P0/P1**：Keychain 写入/删除显式抛错，成功后才更新内存与后端；断开先取消并排空续期，再清理 Keychain、后端、WebKit store 与续期元数据，部分失败持久化待清理标记，旧代次任务不能复活账户。启动授权、不可读、续期失败/暂停、保存失败均逐 slot 展示，支持显式授权读取和手动续期。自动续期仍只有 TRAE。
+- **用量持久化**：`agent_meter/usage_archive.py` 独立保存按天/来源/应用/模型的高水位归档（Token、图片、本地积分），同一语义不因第三方账本删除而下降，语义变化以新观测为准。首次从原始 snapshot 播种；归档损坏保留 `usage-archive-damaged.json`，读写失败或超安全体积停止上传。
+- **云端恢复**：完整归档以 zlib+base64 放入现有加密 Blob，旧 `usage` 仅作兼容投影；同步先恢复 own Blob、再导入远端、后生成上传，own Blob 不可读时禁止覆盖。消耗页、账户 Token、报告和全设备导出使用 restored 投影，不与实时/远端双算。零知识边界不变：钥匙串与全部配对设备丢失后不可恢复。
+- 测试：Python 1215（跳过 1）、Swift 195、同步服务 46；真实 loopback 覆盖第三方日志删除、runtime 删除、同设备与新设备恢复。发布说明见[版本说明](../release-v0.14.0.md)。
+
 2026-12-02 v0.13.7 重置预测重构 + Claude 重置卡 + 其他厂商重置新闻：
 - **Claude 重置卡**（claude.ai「Limit resets」）：`agent_meter/claude_resets.py` 解析 `GET /api/organizations/{org}/usage?cedar_ember=1` 的 `cedar_ember.grants[]`，按 `resets_left` 展开成与 Codex 同形状的 `reset_cards`，所以提醒、滚动条、桌宠、集卡与同步自动覆盖。**契约最初只来自一份社区样本**（Claude-Usage-Tracker issue 358），块名是内部名可能改，字段全部可选、坏块只让该指标降级；**2026-12-02 已用真实账户的桌面端会话实测，字段名与类型和样本一致**（顺带看到 usage 响应还多了 `limits`、`pace`、`spend`、`seven_day_omelette`、`seven_day_cowork` 等新字段，本轮未解析）。只有网页登录与桌面端会话两条路线能读，Claude Code 钥匙串 OAuth 路线读不到（账户卡显示「重置卡 未读取」）。当时线上有两类：2026-11-10 起的一次完整重置（用到 12-10 22:00 UTC）与 Fable 5.2 的 1–3 次 Fable 重置（到 2027-03-09 07:59 UTC）。
 - **重置预测修了三个真问题**（均在 2026-12-02 用真实数据确认）：① 历史在缓存里一直是空的（`default_fetchers(cache is None)` 只在没有缓存时抓历史，第二次联网刷新把它覆盖成空；Windows 端早有绕过的注释）；② codex-reset 的公告窗口读错——`official_signal.at` 是帖子发布时间却被当成窗口终点，「明天下午 4 点太平洋时间」被显示成「已过 · 等待落地」，真正的窗口在 `official_signal.window`（`start_at/end_at/target_at/target_kind/time_zone`）；③ 修好历史后，预告帖会被当成「已落地」（历史里 `kind=reset` 多数是预告），所以事件新增 `landing`，只有站点自己标 `observed/verified` 才算落地。另：`_percent` 按数值大小猜单位（公布 1% 会变 100%）已改成逐字段显式。

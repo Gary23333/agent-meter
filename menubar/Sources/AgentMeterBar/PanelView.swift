@@ -256,6 +256,7 @@ struct PanelView: View {
             case .forecast: ForecastView(snapshot: snapshot, now: store.now)
             case .usage: UsageView(snapshot: snapshot, now: store.now, budget: store.budget,
                                    remoteUsage: store.syncHistory?["usage"],
+                                   restoredUsage: store.syncHistory?["restored_usage"],
                                    syncDevices: store.syncHistory?["devices"].array ?? [],
                                    localDeviceName: store.syncDeviceName,
                                    syncConfigured: store.isSyncConfigured,
