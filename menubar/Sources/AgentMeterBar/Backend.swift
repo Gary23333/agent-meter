@@ -55,7 +55,11 @@ struct BackendClient {
     }()
 
     private func request(_ path: String, method: String = "GET", timeout: TimeInterval) throws -> URLRequest {
-        var r = URLRequest(url: base.appendingPathComponent(path), timeoutInterval: timeout)
+        try request(url: base.appendingPathComponent(path), method: method, timeout: timeout)
+    }
+
+    private func request(url: URL, method: String = "GET", timeout: TimeInterval) throws -> URLRequest {
+        var r = URLRequest(url: url, timeoutInterval: timeout)
         r.httpMethod = method
         r.setValue("Bearer " + (try token()), forHTTPHeaderField: "Authorization")
         if method == "POST" { r.httpBody = Data() }
@@ -138,6 +142,14 @@ struct BackendClient {
         guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else { throw BackendError.invalidResponse }
     }
 
+    /// `GET /v1/year-summary?year=2026`。query 不能拼进 appendingPathComponent，否则 `?` 会被转义。
+    static func yearSummaryURL(base: URL, year: Int) -> URL? {
+        var components = URLComponents(url: base.appendingPathComponent("v1/year-summary"),
+                                       resolvingAgainstBaseURL: false)
+        components?.queryItems = [URLQueryItem(name: "year", value: String(year))]
+        return components?.url
+    }
+
     /// Project attribution / calendar comparison / collection status are all
     /// projections of the backend's cached snapshot, never a new collection.
     func getProjects() async throws -> JSON { try await projection("v1/projects", timeout: 90) }
@@ -145,6 +157,22 @@ struct BackendClient {
         try await projection("v1/periods/" + scope.routePrefix + kind, timeout: 30)
     }
     func getStatus() async throws -> JSON { try await projection("v1/status", timeout: 15) }
+
+    /// 年度总结投影（GET /v1/year-summary）。只读缓存，不触发采集。
+    func getYearSummary(year: Int = YearSummaryRules.year) async throws -> JSON {
+        guard let url = Self.yearSummaryURL(base: base, year: year) else { throw BackendError.invalidResponse }
+        let r = try request(url: url, timeout: 30)
+        let data: Data, resp: URLResponse
+        do { (data, resp) = try await Self.session.data(for: r) } catch { throw BackendError.unreachable }
+        guard let http = resp as? HTTPURLResponse else { throw BackendError.invalidResponse }
+        if http.statusCode == 401 { throw BackendError.unauthorized }
+        guard http.statusCode == 200 else {
+            let err = (try? JSONDecoder().decode(JSON.self, from: data))?["error"].string
+            throw BackendError.http(http.statusCode, err)
+        }
+        guard let json = try? JSONDecoder().decode(JSON.self, from: data) else { throw BackendError.invalidResponse }
+        return json
+    }
 
     private func projection(_ path: String, timeout: TimeInterval) async throws -> JSON {
         let r = try request(path, timeout: timeout)

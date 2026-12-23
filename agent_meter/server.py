@@ -66,7 +66,7 @@ def make_server(service,token,port=8769):
         def do_GET(self):
             if not self.authorized():return
             route=urlsplit(self.path)
-            if route.query or len(self.path)>200:
+            if (route.query and route.path!="/v1/year-summary") or len(self.path)>200:
                 self.send_json(400,{"error":"unsupported_query"});return
             if route.path=="/v1/health":
                 self.send_json(200,{"status":"ok","schema_version":SCHEMA_VERSION});return
@@ -145,6 +145,30 @@ def make_server(service,token,port=8769):
                         self.send_json(200,report)
                 except Exception:
                     self.send_json(500,{"error":"projection_failed"})
+                return
+            if route.path=="/v1/year-summary":
+                # Annual projection of cached data; never triggers a collection.
+                from urllib.parse import parse_qs
+                raw_year=parse_qs(route.query,keep_blank_values=True).get("year",["2026"])[0]
+                try:
+                    year=int(raw_year)
+                except (TypeError,ValueError):
+                    self.send_json(400,{"error":"invalid_year"});return
+                if str(year)!=raw_year or not 2000<=year<=2100:
+                    self.send_json(400,{"error":"invalid_year"});return
+                try:
+                    from .prices import load_prices
+                    from .exchange_rates import rate_from
+                    from .sync_store import load_store
+                    from .year_summary import compute_year_summary
+                    data=service.snapshot_for_display() or {}
+                    now=service.clock()
+                    runtime=service.config["runtime_dir"]
+                    table=load_prices(runtime,"CNY",fx_rate=rate_from(data))
+                    store=load_store(runtime)
+                    self.send_json(200,compute_year_summary(data,table,runtime,store,now,year=year))
+                except Exception:
+                    self.send_json(500,{"error":"year_summary_failed"})
                 return
             if route.path=="/v1/forecast/landings":
                 # Landing scorecard over the local observation store; no collection.

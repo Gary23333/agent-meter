@@ -174,6 +174,9 @@ struct PanelView: View {
             Button("多设备同步…") { SyncWindow.show() }
             Button("调整卡片顺序…") { SourceOrderWindow.show() }
             Button("API 价格表（本机估算）…") { PricesWindow.show() }
+            if YearSummaryRules.isAvailable() {
+                Button(YearSummaryRules.menuTitle) { YearSummaryWindow.show() }
+            }
             Button("预算与异常提醒…") { BudgetWindow.show() }
             Button("数据状态与省资源…") { DataStatusWindow.show() }
             Toggle("读取 Claude 额度", isOn: Binding(get: { store.claudeEnabled }, set: { store.claudeEnabled = $0 }))

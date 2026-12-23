@@ -55,6 +55,12 @@ mkdir -p "$app/Contents/Resources/Pet"
 rsync -a --exclude 'test' --exclude 'package.json' --exclude '.DS_Store' \
     --exclude 'vendor/build.sh' --exclude 'vendor/entry.js' "$root/pets/runtime" "$app/Contents/Resources/Pet/"
 rsync -a --exclude '.DS_Store' "$root/pets/presets" "$app/Contents/Resources/Pet/"
+# 2026 年终总结：模板与 3D 运行时打进 Resources/YearSummary；sample.json 是开发样例，不打包。
+mkdir -p "$app/Contents/Resources/YearSummary/vendor"
+cp "$root/year-summary/index.html" "$app/Contents/Resources/YearSummary/"
+cp "$root/year-summary/style.css" "$app/Contents/Resources/YearSummary/"
+cp "$root/year-summary/app.js" "$app/Contents/Resources/YearSummary/"
+cp "$root/year-summary/vendor/three.global.js" "$app/Contents/Resources/YearSummary/vendor/"
 cp "$root/THIRD_PARTY_NOTICES.md" "$app/Contents/Resources/"
 cp "$root/LICENSE" "$app/Contents/Resources/LICENSE.txt"
 # Include the licenses for the redistributed Python runtime and bootloader.

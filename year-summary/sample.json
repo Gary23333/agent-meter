@@ -1,0 +1,3104 @@
+{
+  "schema": 1,
+  "year": 2026,
+  "timezone": "Asia/Shanghai",
+  "generated_at": {
+    "epoch_seconds": 1798040400,
+    "utc": "2026-12-23T15:40:00Z",
+    "display": "2026-12-23 23:40"
+  },
+  "through_day": "2026-12-23",
+  "scope": "all_devices",
+  "basis": "daily_rollup_base_price_no_peak_split",
+  "totals": {
+    "tokens": 112500990816,
+    "requests": 1635064,
+    "fresh_input": 4072535867,
+    "output": 1102509709,
+    "reasoning": 776256836,
+    "cache_read": 100665886585,
+    "cache_write": 5298796667,
+    "unclassified": 585005152,
+    "cache_hit_rate": 0.9148,
+    "cost_cny": 42723.59,
+    "cost_is_lower_bound": false,
+    "images": 342,
+    "active_days": 327,
+    "days_in_year": 365,
+    "app_count": 12,
+    "model_count": 20,
+    "device_count": 3
+  },
+  "daily": [
+    {
+      "date": "2026-01-01",
+      "tokens": 0,
+      "requests": 0,
+      "cost_cny": 0.0,
+      "images": 0
+    },
+    {
+      "date": "2026-01-02",
+      "tokens": 190013035,
+      "requests": 2771,
+      "cost_cny": 67.17,
+      "images": 8
+    },
+    {
+      "date": "2026-01-03",
+      "tokens": 124689879,
+      "requests": 2031,
+      "cost_cny": 42.58,
+      "images": 0
+    },
+    {
+      "date": "2026-01-04",
+      "tokens": 139229287,
+      "requests": 2656,
+      "cost_cny": 52.44,
+      "images": 0
+    },
+    {
+      "date": "2026-01-05",
+      "tokens": 179047994,
+      "requests": 2689,
+      "cost_cny": 78.13,
+      "images": 1
+    },
+    {
+      "date": "2026-01-06",
+      "tokens": 256582256,
+      "requests": 3924,
+      "cost_cny": 94.99,
+      "images": 0
+    },
+    {
+      "date": "2026-01-07",
+      "tokens": 237424803,
+      "requests": 3561,
+      "cost_cny": 117.58,
+      "images": 0
+    },
+    {
+      "date": "2026-01-08",
+      "tokens": 247247704,
+      "requests": 3372,
+      "cost_cny": 77.31,
+      "images": 3
+    },
+    {
+      "date": "2026-01-09",
+      "tokens": 283841594,
+      "requests": 4025,
+      "cost_cny": 118.42,
+      "images": 0
+    },
+    {
+      "date": "2026-01-10",
+      "tokens": 156499502,
+      "requests": 2616,
+      "cost_cny": 52.45,
+      "images": 3
+    },
+    {
+      "date": "2026-01-11",
+      "tokens": 116377842,
+      "requests": 1371,
+      "cost_cny": 41.96,
+      "images": 0
+    },
+    {
+      "date": "2026-01-12",
+      "tokens": 284860270,
+      "requests": 4739,
+      "cost_cny": 112.42,
+      "images": 0
+    },
+    {
+      "date": "2026-01-13",
+      "tokens": 234991500,
+      "requests": 3507,
+      "cost_cny": 89.75,
+      "images": 0
+    },
+    {
+      "date": "2026-01-14",
+      "tokens": 230509217,
+      "requests": 3051,
+      "cost_cny": 85.0,
+      "images": 0
+    },
+    {
+      "date": "2026-01-15",
+      "tokens": 204499425,
+      "requests": 3719,
+      "cost_cny": 86.87,
+      "images": 0
+    },
+    {
+      "date": "2026-01-16",
+      "tokens": 228431756,
+      "requests": 3232,
+      "cost_cny": 87.92,
+      "images": 0
+    },
+    {
+      "date": "2026-01-17",
+      "tokens": 170127355,
+      "requests": 1985,
+      "cost_cny": 62.17,
+      "images": 0
+    },
+    {
+      "date": "2026-01-18",
+      "tokens": 112908539,
+      "requests": 1639,
+      "cost_cny": 39.69,
+      "images": 0
+    },
+    {
+      "date": "2026-01-19",
+      "tokens": 224006476,
+      "requests": 2932,
+      "cost_cny": 81.82,
+      "images": 0
+    },
+    {
+      "date": "2026-01-20",
+      "tokens": 219169378,
+      "requests": 3995,
+      "cost_cny": 86.95,
+      "images": 3
+    },
+    {
+      "date": "2026-01-21",
+      "tokens": 219046991,
+      "requests": 3488,
+      "cost_cny": 83.2,
+      "images": 0
+    },
+    {
+      "date": "2026-01-22",
+      "tokens": 222045628,
+      "requests": 2617,
+      "cost_cny": 82.11,
+      "images": 0
+    },
+    {
+      "date": "2026-01-23",
+      "tokens": 174623972,
+      "requests": 1926,
+      "cost_cny": 54.19,
+      "images": 1
+    },
+    {
+      "date": "2026-01-24",
+      "tokens": 97651315,
+      "requests": 1426,
+      "cost_cny": 33.58,
+      "images": 7
+    },
+    {
+      "date": "2026-01-25",
+      "tokens": 0,
+      "requests": 0,
+      "cost_cny": 0.0,
+      "images": 0
+    },
+    {
+      "date": "2026-01-26",
+      "tokens": 282039459,
+      "requests": 4576,
+      "cost_cny": 107.65,
+      "images": 0
+    },
+    {
+      "date": "2026-01-27",
+      "tokens": 213204196,
+      "requests": 2920,
+      "cost_cny": 81.88,
+      "images": 1
+    },
+    {
+      "date": "2026-01-28",
+      "tokens": 240146498,
+      "requests": 3383,
+      "cost_cny": 97.43,
+      "images": 1
+    },
+    {
+      "date": "2026-01-29",
+      "tokens": 241005408,
+      "requests": 3775,
+      "cost_cny": 96.48,
+      "images": 0
+    },
+    {
+      "date": "2026-01-30",
+      "tokens": 225776147,
+      "requests": 3265,
+      "cost_cny": 105.93,
+      "images": 7
+    },
+    {
+      "date": "2026-01-31",
+      "tokens": 181572220,
+      "requests": 2524,
+      "cost_cny": 74.58,
+      "images": 0
+    },
+    {
+      "date": "2026-02-01",
+      "tokens": 98949136,
+      "requests": 1380,
+      "cost_cny": 43.11,
+      "images": 0
+    },
+    {
+      "date": "2026-02-02",
+      "tokens": 210029711,
+      "requests": 3329,
+      "cost_cny": 74.76,
+      "images": 0
+    },
+    {
+      "date": "2026-02-03",
+      "tokens": 154339449,
+      "requests": 1738,
+      "cost_cny": 63.3,
+      "images": 0
+    },
+    {
+      "date": "2026-02-04",
+      "tokens": 261462954,
+      "requests": 3146,
+      "cost_cny": 99.21,
+      "images": 1
+    },
+    {
+      "date": "2026-02-05",
+      "tokens": 206742398,
+      "requests": 2434,
+      "cost_cny": 89.18,
+      "images": 0
+    },
+    {
+      "date": "2026-02-06",
+      "tokens": 226286111,
+      "requests": 3557,
+      "cost_cny": 89.37,
+      "images": 0
+    },
+    {
+      "date": "2026-02-07",
+      "tokens": 185590096,
+      "requests": 2944,
+      "cost_cny": 70.98,
+      "images": 2
+    },
+    {
+      "date": "2026-02-08",
+      "tokens": 97907852,
+      "requests": 1402,
+      "cost_cny": 38.96,
+      "images": 0
+    },
+    {
+      "date": "2026-02-09",
+      "tokens": 174830261,
+      "requests": 2378,
+      "cost_cny": 71.33,
+      "images": 0
+    },
+    {
+      "date": "2026-02-10",
+      "tokens": 220065389,
+      "requests": 3387,
+      "cost_cny": 80.53,
+      "images": 0
+    },
+    {
+      "date": "2026-02-11",
+      "tokens": 166594211,
+      "requests": 2597,
+      "cost_cny": 51.35,
+      "images": 0
+    },
+    {
+      "date": "2026-02-12",
+      "tokens": 0,
+      "requests": 0,
+      "cost_cny": 0.0,
+      "images": 0
+    },
+    {
+      "date": "2026-02-13",
+      "tokens": 174075524,
+      "requests": 3060,
+      "cost_cny": 71.01,
+      "images": 0
+    },
+    {
+      "date": "2026-02-14",
+      "tokens": 132397279,
+      "requests": 1734,
+      "cost_cny": 52.05,
+      "images": 0
+    },
+    {
+      "date": "2026-02-15",
+      "tokens": 100057730,
+      "requests": 1396,
+      "cost_cny": 39.3,
+      "images": 0
+    },
+    {
+      "date": "2026-02-16",
+      "tokens": 0,
+      "requests": 0,
+      "cost_cny": 0.0,
+      "images": 0
+    },
+    {
+      "date": "2026-02-17",
+      "tokens": 0,
+      "requests": 0,
+      "cost_cny": 0.0,
+      "images": 0
+    },
+    {
+      "date": "2026-02-18",
+      "tokens": 0,
+      "requests": 0,
+      "cost_cny": 0.0,
+      "images": 0
+    },
+    {
+      "date": "2026-02-19",
+      "tokens": 184503593,
+      "requests": 2814,
+      "cost_cny": 60.66,
+      "images": 0
+    },
+    {
+      "date": "2026-02-20",
+      "tokens": 180666515,
+      "requests": 2215,
+      "cost_cny": 67.97,
+      "images": 0
+    },
+    {
+      "date": "2026-02-21",
+      "tokens": 149207814,
+      "requests": 2134,
+      "cost_cny": 51.19,
+      "images": 0
+    },
+    {
+      "date": "2026-02-22",
+      "tokens": 106037412,
+      "requests": 1546,
+      "cost_cny": 38.1,
+      "images": 3
+    },
+    {
+      "date": "2026-02-23",
+      "tokens": 158902193,
+      "requests": 2018,
+      "cost_cny": 57.94,
+      "images": 0
+    },
+    {
+      "date": "2026-02-24",
+      "tokens": 192563971,
+      "requests": 2714,
+      "cost_cny": 70.48,
+      "images": 0
+    },
+    {
+      "date": "2026-02-25",
+      "tokens": 212134637,
+      "requests": 3924,
+      "cost_cny": 61.83,
+      "images": 0
+    },
+    {
+      "date": "2026-02-26",
+      "tokens": 203698474,
+      "requests": 2812,
+      "cost_cny": 93.51,
+      "images": 0
+    },
+    {
+      "date": "2026-02-27",
+      "tokens": 211743177,
+      "requests": 2640,
+      "cost_cny": 71.51,
+      "images": 0
+    },
+    {
+      "date": "2026-02-28",
+      "tokens": 168600380,
+      "requests": 2673,
+      "cost_cny": 55.37,
+      "images": 0
+    },
+    {
+      "date": "2026-03-01",
+      "tokens": 187125878,
+      "requests": 2931,
+      "cost_cny": 74.11,
+      "images": 0
+    },
+    {
+      "date": "2026-03-02",
+      "tokens": 265667116,
+      "requests": 3727,
+      "cost_cny": 110.84,
+      "images": 0
+    },
+    {
+      "date": "2026-03-03",
+      "tokens": 240474698,
+      "requests": 3990,
+      "cost_cny": 86.67,
+      "images": 0
+    },
+    {
+      "date": "2026-03-04",
+      "tokens": 920400000,
+      "requests": 13678,
+      "cost_cny": 353.92,
+      "images": 0
+    },
+    {
+      "date": "2026-03-05",
+      "tokens": 339463963,
+      "requests": 4441,
+      "cost_cny": 107.22,
+      "images": 0
+    },
+    {
+      "date": "2026-03-06",
+      "tokens": 377711382,
+      "requests": 5887,
+      "cost_cny": 163.62,
+      "images": 6
+    },
+    {
+      "date": "2026-03-07",
+      "tokens": 250510631,
+      "requests": 4376,
+      "cost_cny": 79.16,
+      "images": 0
+    },
+    {
+      "date": "2026-03-08",
+      "tokens": 156786520,
+      "requests": 3225,
+      "cost_cny": 60.35,
+      "images": 0
+    },
+    {
+      "date": "2026-03-09",
+      "tokens": 0,
+      "requests": 0,
+      "cost_cny": 0.0,
+      "images": 0
+    },
+    {
+      "date": "2026-03-10",
+      "tokens": 395916143,
+      "requests": 4751,
+      "cost_cny": 163.58,
+      "images": 1
+    },
+    {
+      "date": "2026-03-11",
+      "tokens": 340937847,
+      "requests": 4350,
+      "cost_cny": 142.83,
+      "images": 0
+    },
+    {
+      "date": "2026-03-12",
+      "tokens": 279679919,
+      "requests": 3523,
+      "cost_cny": 122.53,
+      "images": 0
+    },
+    {
+      "date": "2026-03-13",
+      "tokens": 291741196,
+      "requests": 4554,
+      "cost_cny": 82.0,
+      "images": 0
+    },
+    {
+      "date": "2026-03-14",
+      "tokens": 170700592,
+      "requests": 2563,
+      "cost_cny": 64.09,
+      "images": 0
+    },
+    {
+      "date": "2026-03-15",
+      "tokens": 154237190,
+      "requests": 2470,
+      "cost_cny": 56.58,
+      "images": 0
+    },
+    {
+      "date": "2026-03-16",
+      "tokens": 315566463,
+      "requests": 4284,
+      "cost_cny": 112.13,
+      "images": 0
+    },
+    {
+      "date": "2026-03-17",
+      "tokens": 354711409,
+      "requests": 5304,
+      "cost_cny": 124.49,
+      "images": 0
+    },
+    {
+      "date": "2026-03-18",
+      "tokens": 299884431,
+      "requests": 5079,
+      "cost_cny": 114.5,
+      "images": 0
+    },
+    {
+      "date": "2026-03-19",
+      "tokens": 387173330,
+      "requests": 5697,
+      "cost_cny": 149.77,
+      "images": 0
+    },
+    {
+      "date": "2026-03-20",
+      "tokens": 241929873,
+      "requests": 4204,
+      "cost_cny": 83.93,
+      "images": 0
+    },
+    {
+      "date": "2026-03-21",
+      "tokens": 179790303,
+      "requests": 2965,
+      "cost_cny": 68.18,
+      "images": 0
+    },
+    {
+      "date": "2026-03-22",
+      "tokens": 177836037,
+      "requests": 2625,
+      "cost_cny": 60.26,
+      "images": 3
+    },
+    {
+      "date": "2026-03-23",
+      "tokens": 299032205,
+      "requests": 4879,
+      "cost_cny": 103.85,
+      "images": 4
+    },
+    {
+      "date": "2026-03-24",
+      "tokens": 411752973,
+      "requests": 5273,
+      "cost_cny": 138.1,
+      "images": 0
+    },
+    {
+      "date": "2026-03-25",
+      "tokens": 347223025,
+      "requests": 5333,
+      "cost_cny": 121.84,
+      "images": 2
+    },
+    {
+      "date": "2026-03-26",
+      "tokens": 314660531,
+      "requests": 4733,
+      "cost_cny": 105.79,
+      "images": 0
+    },
+    {
+      "date": "2026-03-27",
+      "tokens": 329877349,
+      "requests": 6243,
+      "cost_cny": 141.57,
+      "images": 0
+    },
+    {
+      "date": "2026-03-28",
+      "tokens": 169411740,
+      "requests": 2188,
+      "cost_cny": 61.32,
+      "images": 0
+    },
+    {
+      "date": "2026-03-29",
+      "tokens": 186496434,
+      "requests": 2892,
+      "cost_cny": 59.02,
+      "images": 5
+    },
+    {
+      "date": "2026-03-30",
+      "tokens": 320766278,
+      "requests": 4831,
+      "cost_cny": 106.8,
+      "images": 0
+    },
+    {
+      "date": "2026-03-31",
+      "tokens": 322433167,
+      "requests": 4581,
+      "cost_cny": 100.44,
+      "images": 0
+    },
+    {
+      "date": "2026-04-01",
+      "tokens": 395735506,
+      "requests": 5372,
+      "cost_cny": 180.32,
+      "images": 0
+    },
+    {
+      "date": "2026-04-02",
+      "tokens": 342470090,
+      "requests": 5620,
+      "cost_cny": 142.95,
+      "images": 2
+    },
+    {
+      "date": "2026-04-03",
+      "tokens": 372451146,
+      "requests": 5572,
+      "cost_cny": 122.49,
+      "images": 1
+    },
+    {
+      "date": "2026-04-04",
+      "tokens": 0,
+      "requests": 0,
+      "cost_cny": 0.0,
+      "images": 0
+    },
+    {
+      "date": "2026-04-05",
+      "tokens": 0,
+      "requests": 0,
+      "cost_cny": 0.0,
+      "images": 0
+    },
+    {
+      "date": "2026-04-06",
+      "tokens": 251673629,
+      "requests": 3038,
+      "cost_cny": 102.52,
+      "images": 0
+    },
+    {
+      "date": "2026-04-07",
+      "tokens": 0,
+      "requests": 0,
+      "cost_cny": 0.0,
+      "images": 0
+    },
+    {
+      "date": "2026-04-08",
+      "tokens": 286822073,
+      "requests": 4068,
+      "cost_cny": 107.05,
+      "images": 0
+    },
+    {
+      "date": "2026-04-09",
+      "tokens": 485255981,
+      "requests": 7051,
+      "cost_cny": 194.11,
+      "images": 0
+    },
+    {
+      "date": "2026-04-10",
+      "tokens": 281754473,
+      "requests": 4350,
+      "cost_cny": 137.23,
+      "images": 0
+    },
+    {
+      "date": "2026-04-11",
+      "tokens": 175875622,
+      "requests": 2402,
+      "cost_cny": 75.64,
+      "images": 0
+    },
+    {
+      "date": "2026-04-12",
+      "tokens": 118022986,
+      "requests": 2125,
+      "cost_cny": 50.67,
+      "images": 0
+    },
+    {
+      "date": "2026-04-13",
+      "tokens": 282005155,
+      "requests": 4138,
+      "cost_cny": 95.54,
+      "images": 0
+    },
+    {
+      "date": "2026-04-14",
+      "tokens": 324491101,
+      "requests": 5499,
+      "cost_cny": 156.91,
+      "images": 0
+    },
+    {
+      "date": "2026-04-15",
+      "tokens": 310388788,
+      "requests": 3143,
+      "cost_cny": 108.51,
+      "images": 0
+    },
+    {
+      "date": "2026-04-16",
+      "tokens": 249315343,
+      "requests": 4380,
+      "cost_cny": 81.37,
+      "images": 1
+    },
+    {
+      "date": "2026-04-17",
+      "tokens": 331138544,
+      "requests": 4437,
+      "cost_cny": 117.59,
+      "images": 5
+    },
+    {
+      "date": "2026-04-18",
+      "tokens": 194225206,
+      "requests": 2920,
+      "cost_cny": 84.26,
+      "images": 0
+    },
+    {
+      "date": "2026-04-19",
+      "tokens": 157998466,
+      "requests": 2231,
+      "cost_cny": 57.94,
+      "images": 0
+    },
+    {
+      "date": "2026-04-20",
+      "tokens": 364140006,
+      "requests": 4856,
+      "cost_cny": 146.27,
+      "images": 0
+    },
+    {
+      "date": "2026-04-21",
+      "tokens": 405292355,
+      "requests": 6183,
+      "cost_cny": 140.94,
+      "images": 0
+    },
+    {
+      "date": "2026-04-22",
+      "tokens": 474772978,
+      "requests": 7361,
+      "cost_cny": 178.72,
+      "images": 1
+    },
+    {
+      "date": "2026-04-23",
+      "tokens": 340258311,
+      "requests": 5036,
+      "cost_cny": 155.85,
+      "images": 2
+    },
+    {
+      "date": "2026-04-24",
+      "tokens": 0,
+      "requests": 0,
+      "cost_cny": 0.0,
+      "images": 0
+    },
+    {
+      "date": "2026-04-25",
+      "tokens": 243158359,
+      "requests": 3816,
+      "cost_cny": 81.53,
+      "images": 1
+    },
+    {
+      "date": "2026-04-26",
+      "tokens": 162613194,
+      "requests": 1928,
+      "cost_cny": 70.46,
+      "images": 0
+    },
+    {
+      "date": "2026-04-27",
+      "tokens": 286425726,
+      "requests": 3920,
+      "cost_cny": 106.59,
+      "images": 3
+    },
+    {
+      "date": "2026-04-28",
+      "tokens": 248342333,
+      "requests": 4082,
+      "cost_cny": 83.69,
+      "images": 0
+    },
+    {
+      "date": "2026-04-29",
+      "tokens": 436344303,
+      "requests": 6763,
+      "cost_cny": 186.69,
+      "images": 1
+    },
+    {
+      "date": "2026-04-30",
+      "tokens": 263387415,
+      "requests": 3497,
+      "cost_cny": 96.41,
+      "images": 0
+    },
+    {
+      "date": "2026-05-01",
+      "tokens": 466872514,
+      "requests": 5652,
+      "cost_cny": 184.53,
+      "images": 0
+    },
+    {
+      "date": "2026-05-02",
+      "tokens": 0,
+      "requests": 0,
+      "cost_cny": 0.0,
+      "images": 0
+    },
+    {
+      "date": "2026-05-03",
+      "tokens": 0,
+      "requests": 0,
+      "cost_cny": 0.0,
+      "images": 0
+    },
+    {
+      "date": "2026-05-04",
+      "tokens": 482749427,
+      "requests": 6079,
+      "cost_cny": 186.63,
+      "images": 0
+    },
+    {
+      "date": "2026-05-05",
+      "tokens": 334042886,
+      "requests": 5356,
+      "cost_cny": 155.17,
+      "images": 0
+    },
+    {
+      "date": "2026-05-06",
+      "tokens": 419776470,
+      "requests": 6943,
+      "cost_cny": 163.86,
+      "images": 0
+    },
+    {
+      "date": "2026-05-07",
+      "tokens": 477589984,
+      "requests": 5489,
+      "cost_cny": 212.57,
+      "images": 0
+    },
+    {
+      "date": "2026-05-08",
+      "tokens": 341796098,
+      "requests": 5069,
+      "cost_cny": 119.72,
+      "images": 0
+    },
+    {
+      "date": "2026-05-09",
+      "tokens": 237182385,
+      "requests": 3623,
+      "cost_cny": 88.51,
+      "images": 0
+    },
+    {
+      "date": "2026-05-10",
+      "tokens": 195872456,
+      "requests": 3185,
+      "cost_cny": 62.87,
+      "images": 0
+    },
+    {
+      "date": "2026-05-11",
+      "tokens": 422901177,
+      "requests": 6329,
+      "cost_cny": 155.22,
+      "images": 0
+    },
+    {
+      "date": "2026-05-12",
+      "tokens": 446515521,
+      "requests": 5581,
+      "cost_cny": 154.83,
+      "images": 0
+    },
+    {
+      "date": "2026-05-13",
+      "tokens": 0,
+      "requests": 0,
+      "cost_cny": 0.0,
+      "images": 0
+    },
+    {
+      "date": "2026-05-14",
+      "tokens": 1682000000,
+      "requests": 24702,
+      "cost_cny": 433.87,
+      "images": 41
+    },
+    {
+      "date": "2026-05-15",
+      "tokens": 445343826,
+      "requests": 6829,
+      "cost_cny": 175.91,
+      "images": 0
+    },
+    {
+      "date": "2026-05-16",
+      "tokens": 355107546,
+      "requests": 4778,
+      "cost_cny": 133.32,
+      "images": 2
+    },
+    {
+      "date": "2026-05-17",
+      "tokens": 183952407,
+      "requests": 2389,
+      "cost_cny": 65.51,
+      "images": 0
+    },
+    {
+      "date": "2026-05-18",
+      "tokens": 275502600,
+      "requests": 3716,
+      "cost_cny": 101.05,
+      "images": 0
+    },
+    {
+      "date": "2026-05-19",
+      "tokens": 458591536,
+      "requests": 5980,
+      "cost_cny": 170.09,
+      "images": 0
+    },
+    {
+      "date": "2026-05-20",
+      "tokens": 389851022,
+      "requests": 5852,
+      "cost_cny": 123.63,
+      "images": 0
+    },
+    {
+      "date": "2026-05-21",
+      "tokens": 456406742,
+      "requests": 6473,
+      "cost_cny": 165.89,
+      "images": 0
+    },
+    {
+      "date": "2026-05-22",
+      "tokens": 414345917,
+      "requests": 4323,
+      "cost_cny": 140.8,
+      "images": 0
+    },
+    {
+      "date": "2026-05-23",
+      "tokens": 167645168,
+      "requests": 2429,
+      "cost_cny": 60.83,
+      "images": 0
+    },
+    {
+      "date": "2026-05-24",
+      "tokens": 189440783,
+      "requests": 2909,
+      "cost_cny": 77.03,
+      "images": 0
+    },
+    {
+      "date": "2026-05-25",
+      "tokens": 315328429,
+      "requests": 4740,
+      "cost_cny": 151.43,
+      "images": 0
+    },
+    {
+      "date": "2026-05-26",
+      "tokens": 444874557,
+      "requests": 5698,
+      "cost_cny": 177.24,
+      "images": 0
+    },
+    {
+      "date": "2026-05-27",
+      "tokens": 425626170,
+      "requests": 5584,
+      "cost_cny": 158.82,
+      "images": 0
+    },
+    {
+      "date": "2026-05-28",
+      "tokens": 360283485,
+      "requests": 5106,
+      "cost_cny": 133.2,
+      "images": 1
+    },
+    {
+      "date": "2026-05-29",
+      "tokens": 427986901,
+      "requests": 6130,
+      "cost_cny": 176.32,
+      "images": 0
+    },
+    {
+      "date": "2026-05-30",
+      "tokens": 229755152,
+      "requests": 3089,
+      "cost_cny": 111.44,
+      "images": 0
+    },
+    {
+      "date": "2026-05-31",
+      "tokens": 146116796,
+      "requests": 1945,
+      "cost_cny": 64.43,
+      "images": 0
+    },
+    {
+      "date": "2026-06-01",
+      "tokens": 0,
+      "requests": 0,
+      "cost_cny": 0.0,
+      "images": 0
+    },
+    {
+      "date": "2026-06-02",
+      "tokens": 389626696,
+      "requests": 5148,
+      "cost_cny": 142.28,
+      "images": 1
+    },
+    {
+      "date": "2026-06-03",
+      "tokens": 383161777,
+      "requests": 4659,
+      "cost_cny": 164.2,
+      "images": 4
+    },
+    {
+      "date": "2026-06-04",
+      "tokens": 496086685,
+      "requests": 7338,
+      "cost_cny": 203.46,
+      "images": 0
+    },
+    {
+      "date": "2026-06-05",
+      "tokens": 475229425,
+      "requests": 8481,
+      "cost_cny": 180.44,
+      "images": 0
+    },
+    {
+      "date": "2026-06-06",
+      "tokens": 291153947,
+      "requests": 3720,
+      "cost_cny": 108.3,
+      "images": 0
+    },
+    {
+      "date": "2026-06-07",
+      "tokens": 220172030,
+      "requests": 3956,
+      "cost_cny": 94.87,
+      "images": 0
+    },
+    {
+      "date": "2026-06-08",
+      "tokens": 376063996,
+      "requests": 5156,
+      "cost_cny": 145.26,
+      "images": 0
+    },
+    {
+      "date": "2026-06-09",
+      "tokens": 873200000,
+      "requests": 14240,
+      "cost_cny": 345.24,
+      "images": 0
+    },
+    {
+      "date": "2026-06-10",
+      "tokens": 337997475,
+      "requests": 4732,
+      "cost_cny": 158.05,
+      "images": 1
+    },
+    {
+      "date": "2026-06-11",
+      "tokens": 426694431,
+      "requests": 6115,
+      "cost_cny": 133.81,
+      "images": 0
+    },
+    {
+      "date": "2026-06-12",
+      "tokens": 363160405,
+      "requests": 5067,
+      "cost_cny": 145.24,
+      "images": 0
+    },
+    {
+      "date": "2026-06-13",
+      "tokens": 211381815,
+      "requests": 3238,
+      "cost_cny": 79.11,
+      "images": 0
+    },
+    {
+      "date": "2026-06-14",
+      "tokens": 193866540,
+      "requests": 2632,
+      "cost_cny": 68.54,
+      "images": 0
+    },
+    {
+      "date": "2026-06-15",
+      "tokens": 350776786,
+      "requests": 6337,
+      "cost_cny": 159.0,
+      "images": 4
+    },
+    {
+      "date": "2026-06-16",
+      "tokens": 341346494,
+      "requests": 4450,
+      "cost_cny": 136.18,
+      "images": 0
+    },
+    {
+      "date": "2026-06-17",
+      "tokens": 356193609,
+      "requests": 5142,
+      "cost_cny": 131.08,
+      "images": 0
+    },
+    {
+      "date": "2026-06-18",
+      "tokens": 347059250,
+      "requests": 6102,
+      "cost_cny": 140.05,
+      "images": 0
+    },
+    {
+      "date": "2026-06-19",
+      "tokens": 0,
+      "requests": 0,
+      "cost_cny": 0.0,
+      "images": 0
+    },
+    {
+      "date": "2026-06-20",
+      "tokens": 236840490,
+      "requests": 3522,
+      "cost_cny": 94.14,
+      "images": 2
+    },
+    {
+      "date": "2026-06-21",
+      "tokens": 226378300,
+      "requests": 2902,
+      "cost_cny": 76.89,
+      "images": 4
+    },
+    {
+      "date": "2026-06-22",
+      "tokens": 313556211,
+      "requests": 4673,
+      "cost_cny": 137.43,
+      "images": 0
+    },
+    {
+      "date": "2026-06-23",
+      "tokens": 416980559,
+      "requests": 5656,
+      "cost_cny": 133.56,
+      "images": 0
+    },
+    {
+      "date": "2026-06-24",
+      "tokens": 296270277,
+      "requests": 4567,
+      "cost_cny": 103.49,
+      "images": 0
+    },
+    {
+      "date": "2026-06-25",
+      "tokens": 402879889,
+      "requests": 5468,
+      "cost_cny": 105.31,
+      "images": 4
+    },
+    {
+      "date": "2026-06-26",
+      "tokens": 308098731,
+      "requests": 4712,
+      "cost_cny": 122.24,
+      "images": 0
+    },
+    {
+      "date": "2026-06-27",
+      "tokens": 242129807,
+      "requests": 3672,
+      "cost_cny": 90.29,
+      "images": 0
+    },
+    {
+      "date": "2026-06-28",
+      "tokens": 215485615,
+      "requests": 2953,
+      "cost_cny": 83.58,
+      "images": 8
+    },
+    {
+      "date": "2026-06-29",
+      "tokens": 344454017,
+      "requests": 4541,
+      "cost_cny": 127.98,
+      "images": 0
+    },
+    {
+      "date": "2026-06-30",
+      "tokens": 421047718,
+      "requests": 5618,
+      "cost_cny": 152.78,
+      "images": 1
+    },
+    {
+      "date": "2026-07-01",
+      "tokens": 373279803,
+      "requests": 4297,
+      "cost_cny": 146.01,
+      "images": 0
+    },
+    {
+      "date": "2026-07-02",
+      "tokens": 403254450,
+      "requests": 5774,
+      "cost_cny": 158.68,
+      "images": 0
+    },
+    {
+      "date": "2026-07-03",
+      "tokens": 356733771,
+      "requests": 5875,
+      "cost_cny": 97.71,
+      "images": 4
+    },
+    {
+      "date": "2026-07-04",
+      "tokens": 153844766,
+      "requests": 2369,
+      "cost_cny": 56.27,
+      "images": 0
+    },
+    {
+      "date": "2026-07-05",
+      "tokens": 176207910,
+      "requests": 2780,
+      "cost_cny": 60.25,
+      "images": 0
+    },
+    {
+      "date": "2026-07-06",
+      "tokens": 390746865,
+      "requests": 5662,
+      "cost_cny": 127.15,
+      "images": 0
+    },
+    {
+      "date": "2026-07-07",
+      "tokens": 317413841,
+      "requests": 4754,
+      "cost_cny": 133.76,
+      "images": 3
+    },
+    {
+      "date": "2026-07-08",
+      "tokens": 293391315,
+      "requests": 3765,
+      "cost_cny": 121.66,
+      "images": 0
+    },
+    {
+      "date": "2026-07-09",
+      "tokens": 233390077,
+      "requests": 3182,
+      "cost_cny": 91.77,
+      "images": 8
+    },
+    {
+      "date": "2026-07-10",
+      "tokens": 281929147,
+      "requests": 3821,
+      "cost_cny": 107.03,
+      "images": 1
+    },
+    {
+      "date": "2026-07-11",
+      "tokens": 232537608,
+      "requests": 2899,
+      "cost_cny": 93.01,
+      "images": 0
+    },
+    {
+      "date": "2026-07-12",
+      "tokens": 158304043,
+      "requests": 2924,
+      "cost_cny": 49.26,
+      "images": 0
+    },
+    {
+      "date": "2026-07-13",
+      "tokens": 335085512,
+      "requests": 4715,
+      "cost_cny": 127.86,
+      "images": 2
+    },
+    {
+      "date": "2026-07-14",
+      "tokens": 371808045,
+      "requests": 4552,
+      "cost_cny": 135.83,
+      "images": 2
+    },
+    {
+      "date": "2026-07-15",
+      "tokens": 320678256,
+      "requests": 4518,
+      "cost_cny": 143.83,
+      "images": 10
+    },
+    {
+      "date": "2026-07-16",
+      "tokens": 386497471,
+      "requests": 6396,
+      "cost_cny": 151.91,
+      "images": 0
+    },
+    {
+      "date": "2026-07-17",
+      "tokens": 393806803,
+      "requests": 7532,
+      "cost_cny": 166.92,
+      "images": 1
+    },
+    {
+      "date": "2026-07-18",
+      "tokens": 178404629,
+      "requests": 2300,
+      "cost_cny": 52.93,
+      "images": 0
+    },
+    {
+      "date": "2026-07-19",
+      "tokens": 160777412,
+      "requests": 2564,
+      "cost_cny": 65.3,
+      "images": 3
+    },
+    {
+      "date": "2026-07-20",
+      "tokens": 329680014,
+      "requests": 5311,
+      "cost_cny": 115.36,
+      "images": 0
+    },
+    {
+      "date": "2026-07-21",
+      "tokens": 483757528,
+      "requests": 6572,
+      "cost_cny": 183.59,
+      "images": 0
+    },
+    {
+      "date": "2026-07-22",
+      "tokens": 421582305,
+      "requests": 7084,
+      "cost_cny": 157.38,
+      "images": 0
+    },
+    {
+      "date": "2026-07-23",
+      "tokens": 373404006,
+      "requests": 5113,
+      "cost_cny": 119.7,
+      "images": 1
+    },
+    {
+      "date": "2026-07-24",
+      "tokens": 377327186,
+      "requests": 4736,
+      "cost_cny": 130.97,
+      "images": 0
+    },
+    {
+      "date": "2026-07-25",
+      "tokens": 0,
+      "requests": 0,
+      "cost_cny": 0.0,
+      "images": 0
+    },
+    {
+      "date": "2026-07-26",
+      "tokens": 200312661,
+      "requests": 2844,
+      "cost_cny": 75.13,
+      "images": 0
+    },
+    {
+      "date": "2026-07-27",
+      "tokens": 0,
+      "requests": 0,
+      "cost_cny": 0.0,
+      "images": 0
+    },
+    {
+      "date": "2026-07-28",
+      "tokens": 293325965,
+      "requests": 4533,
+      "cost_cny": 113.1,
+      "images": 0
+    },
+    {
+      "date": "2026-07-29",
+      "tokens": 0,
+      "requests": 0,
+      "cost_cny": 0.0,
+      "images": 0
+    },
+    {
+      "date": "2026-07-30",
+      "tokens": 431052522,
+      "requests": 6184,
+      "cost_cny": 167.65,
+      "images": 0
+    },
+    {
+      "date": "2026-07-31",
+      "tokens": 322080210,
+      "requests": 4413,
+      "cost_cny": 121.07,
+      "images": 0
+    },
+    {
+      "date": "2026-08-01",
+      "tokens": 177433920,
+      "requests": 2403,
+      "cost_cny": 62.84,
+      "images": 0
+    },
+    {
+      "date": "2026-08-02",
+      "tokens": 170241913,
+      "requests": 2719,
+      "cost_cny": 56.28,
+      "images": 0
+    },
+    {
+      "date": "2026-08-03",
+      "tokens": 492674011,
+      "requests": 7236,
+      "cost_cny": 157.91,
+      "images": 0
+    },
+    {
+      "date": "2026-08-04",
+      "tokens": 321422752,
+      "requests": 4919,
+      "cost_cny": 104.71,
+      "images": 3
+    },
+    {
+      "date": "2026-08-05",
+      "tokens": 365926595,
+      "requests": 6092,
+      "cost_cny": 118.95,
+      "images": 0
+    },
+    {
+      "date": "2026-08-06",
+      "tokens": 371419226,
+      "requests": 5750,
+      "cost_cny": 151.59,
+      "images": 0
+    },
+    {
+      "date": "2026-08-07",
+      "tokens": 472631371,
+      "requests": 6320,
+      "cost_cny": 151.93,
+      "images": 0
+    },
+    {
+      "date": "2026-08-08",
+      "tokens": 171006203,
+      "requests": 3015,
+      "cost_cny": 58.36,
+      "images": 6
+    },
+    {
+      "date": "2026-08-09",
+      "tokens": 173974307,
+      "requests": 2234,
+      "cost_cny": 57.16,
+      "images": 2
+    },
+    {
+      "date": "2026-08-10",
+      "tokens": 508871160,
+      "requests": 6369,
+      "cost_cny": 180.08,
+      "images": 0
+    },
+    {
+      "date": "2026-08-11",
+      "tokens": 421405265,
+      "requests": 6825,
+      "cost_cny": 151.9,
+      "images": 0
+    },
+    {
+      "date": "2026-08-12",
+      "tokens": 360946754,
+      "requests": 5593,
+      "cost_cny": 140.61,
+      "images": 0
+    },
+    {
+      "date": "2026-08-13",
+      "tokens": 437571798,
+      "requests": 6980,
+      "cost_cny": 192.41,
+      "images": 0
+    },
+    {
+      "date": "2026-08-14",
+      "tokens": 367081736,
+      "requests": 5066,
+      "cost_cny": 140.63,
+      "images": 0
+    },
+    {
+      "date": "2026-08-15",
+      "tokens": 216372538,
+      "requests": 3533,
+      "cost_cny": 79.7,
+      "images": 1
+    },
+    {
+      "date": "2026-08-16",
+      "tokens": 179257285,
+      "requests": 2444,
+      "cost_cny": 77.78,
+      "images": 0
+    },
+    {
+      "date": "2026-08-17",
+      "tokens": 447228410,
+      "requests": 7415,
+      "cost_cny": 157.48,
+      "images": 0
+    },
+    {
+      "date": "2026-08-18",
+      "tokens": 351512200,
+      "requests": 5389,
+      "cost_cny": 151.26,
+      "images": 0
+    },
+    {
+      "date": "2026-08-19",
+      "tokens": 324049824,
+      "requests": 4776,
+      "cost_cny": 132.72,
+      "images": 0
+    },
+    {
+      "date": "2026-08-20",
+      "tokens": 305793479,
+      "requests": 3908,
+      "cost_cny": 95.3,
+      "images": 0
+    },
+    {
+      "date": "2026-08-21",
+      "tokens": 412138697,
+      "requests": 6433,
+      "cost_cny": 140.0,
+      "images": 1
+    },
+    {
+      "date": "2026-08-22",
+      "tokens": 220916641,
+      "requests": 3260,
+      "cost_cny": 89.09,
+      "images": 10
+    },
+    {
+      "date": "2026-08-23",
+      "tokens": 180514418,
+      "requests": 2663,
+      "cost_cny": 68.46,
+      "images": 0
+    },
+    {
+      "date": "2026-08-24",
+      "tokens": 0,
+      "requests": 0,
+      "cost_cny": 0.0,
+      "images": 0
+    },
+    {
+      "date": "2026-08-25",
+      "tokens": 0,
+      "requests": 0,
+      "cost_cny": 0.0,
+      "images": 0
+    },
+    {
+      "date": "2026-08-26",
+      "tokens": 302166355,
+      "requests": 4553,
+      "cost_cny": 119.85,
+      "images": 0
+    },
+    {
+      "date": "2026-08-27",
+      "tokens": 360851652,
+      "requests": 6036,
+      "cost_cny": 138.39,
+      "images": 1
+    },
+    {
+      "date": "2026-08-28",
+      "tokens": 492416257,
+      "requests": 7499,
+      "cost_cny": 169.11,
+      "images": 3
+    },
+    {
+      "date": "2026-08-29",
+      "tokens": 215914206,
+      "requests": 2475,
+      "cost_cny": 66.03,
+      "images": 0
+    },
+    {
+      "date": "2026-08-30",
+      "tokens": 164285940,
+      "requests": 2760,
+      "cost_cny": 59.42,
+      "images": 0
+    },
+    {
+      "date": "2026-08-31",
+      "tokens": 393509822,
+      "requests": 5556,
+      "cost_cny": 125.66,
+      "images": 0
+    },
+    {
+      "date": "2026-09-01",
+      "tokens": 450665734,
+      "requests": 8737,
+      "cost_cny": 195.9,
+      "images": 0
+    },
+    {
+      "date": "2026-09-02",
+      "tokens": 379120670,
+      "requests": 5157,
+      "cost_cny": 132.15,
+      "images": 0
+    },
+    {
+      "date": "2026-09-03",
+      "tokens": 421518919,
+      "requests": 6090,
+      "cost_cny": 168.36,
+      "images": 0
+    },
+    {
+      "date": "2026-09-04",
+      "tokens": 326078232,
+      "requests": 5632,
+      "cost_cny": 117.43,
+      "images": 0
+    },
+    {
+      "date": "2026-09-05",
+      "tokens": 238877768,
+      "requests": 2885,
+      "cost_cny": 88.78,
+      "images": 0
+    },
+    {
+      "date": "2026-09-06",
+      "tokens": 232241236,
+      "requests": 3636,
+      "cost_cny": 79.51,
+      "images": 1
+    },
+    {
+      "date": "2026-09-07",
+      "tokens": 349348996,
+      "requests": 5457,
+      "cost_cny": 135.9,
+      "images": 0
+    },
+    {
+      "date": "2026-09-08",
+      "tokens": 444929788,
+      "requests": 6123,
+      "cost_cny": 140.61,
+      "images": 0
+    },
+    {
+      "date": "2026-09-09",
+      "tokens": 595125607,
+      "requests": 10156,
+      "cost_cny": 214.45,
+      "images": 0
+    },
+    {
+      "date": "2026-09-10",
+      "tokens": 538274077,
+      "requests": 7398,
+      "cost_cny": 203.84,
+      "images": 0
+    },
+    {
+      "date": "2026-09-11",
+      "tokens": 447957587,
+      "requests": 6564,
+      "cost_cny": 184.84,
+      "images": 2
+    },
+    {
+      "date": "2026-09-12",
+      "tokens": 180422642,
+      "requests": 2624,
+      "cost_cny": 71.76,
+      "images": 0
+    },
+    {
+      "date": "2026-09-13",
+      "tokens": 174647269,
+      "requests": 2447,
+      "cost_cny": 65.92,
+      "images": 10
+    },
+    {
+      "date": "2026-09-14",
+      "tokens": 500907317,
+      "requests": 7033,
+      "cost_cny": 171.68,
+      "images": 0
+    },
+    {
+      "date": "2026-09-15",
+      "tokens": 415452285,
+      "requests": 6063,
+      "cost_cny": 161.32,
+      "images": 1
+    },
+    {
+      "date": "2026-09-16",
+      "tokens": 427138884,
+      "requests": 5801,
+      "cost_cny": 161.9,
+      "images": 0
+    },
+    {
+      "date": "2026-09-17",
+      "tokens": 542773204,
+      "requests": 7552,
+      "cost_cny": 204.02,
+      "images": 0
+    },
+    {
+      "date": "2026-09-18",
+      "tokens": 315776562,
+      "requests": 5268,
+      "cost_cny": 132.99,
+      "images": 2
+    },
+    {
+      "date": "2026-09-19",
+      "tokens": 263211622,
+      "requests": 3435,
+      "cost_cny": 105.84,
+      "images": 0
+    },
+    {
+      "date": "2026-09-20",
+      "tokens": 316727228,
+      "requests": 4221,
+      "cost_cny": 128.09,
+      "images": 2
+    },
+    {
+      "date": "2026-09-21",
+      "tokens": 542358972,
+      "requests": 6633,
+      "cost_cny": 246.9,
+      "images": 0
+    },
+    {
+      "date": "2026-09-22",
+      "tokens": 303554788,
+      "requests": 4516,
+      "cost_cny": 111.23,
+      "images": 0
+    },
+    {
+      "date": "2026-09-23",
+      "tokens": 418534845,
+      "requests": 4476,
+      "cost_cny": 180.11,
+      "images": 1
+    },
+    {
+      "date": "2026-09-24",
+      "tokens": 479062535,
+      "requests": 7943,
+      "cost_cny": 184.81,
+      "images": 4
+    },
+    {
+      "date": "2026-09-25",
+      "tokens": 443077988,
+      "requests": 6080,
+      "cost_cny": 147.36,
+      "images": 1
+    },
+    {
+      "date": "2026-09-26",
+      "tokens": 309801841,
+      "requests": 3951,
+      "cost_cny": 132.96,
+      "images": 0
+    },
+    {
+      "date": "2026-09-27",
+      "tokens": 201084323,
+      "requests": 3179,
+      "cost_cny": 76.35,
+      "images": 0
+    },
+    {
+      "date": "2026-09-28",
+      "tokens": 335504971,
+      "requests": 4514,
+      "cost_cny": 124.28,
+      "images": 0
+    },
+    {
+      "date": "2026-09-29",
+      "tokens": 422239407,
+      "requests": 5274,
+      "cost_cny": 169.53,
+      "images": 0
+    },
+    {
+      "date": "2026-09-30",
+      "tokens": 357515485,
+      "requests": 4056,
+      "cost_cny": 131.51,
+      "images": 2
+    },
+    {
+      "date": "2026-10-01",
+      "tokens": 388886449,
+      "requests": 6104,
+      "cost_cny": 168.73,
+      "images": 0
+    },
+    {
+      "date": "2026-10-02",
+      "tokens": 0,
+      "requests": 0,
+      "cost_cny": 0.0,
+      "images": 0
+    },
+    {
+      "date": "2026-10-03",
+      "tokens": 0,
+      "requests": 0,
+      "cost_cny": 0.0,
+      "images": 0
+    },
+    {
+      "date": "2026-10-04",
+      "tokens": 0,
+      "requests": 0,
+      "cost_cny": 0.0,
+      "images": 0
+    },
+    {
+      "date": "2026-10-05",
+      "tokens": 0,
+      "requests": 0,
+      "cost_cny": 0.0,
+      "images": 0
+    },
+    {
+      "date": "2026-10-06",
+      "tokens": 0,
+      "requests": 0,
+      "cost_cny": 0.0,
+      "images": 0
+    },
+    {
+      "date": "2026-10-07",
+      "tokens": 476970733,
+      "requests": 7981,
+      "cost_cny": 168.73,
+      "images": 0
+    },
+    {
+      "date": "2026-10-08",
+      "tokens": 524219688,
+      "requests": 6477,
+      "cost_cny": 195.04,
+      "images": 0
+    },
+    {
+      "date": "2026-10-09",
+      "tokens": 409868975,
+      "requests": 5272,
+      "cost_cny": 147.88,
+      "images": 0
+    },
+    {
+      "date": "2026-10-10",
+      "tokens": 314905548,
+      "requests": 4160,
+      "cost_cny": 97.61,
+      "images": 0
+    },
+    {
+      "date": "2026-10-11",
+      "tokens": 249834590,
+      "requests": 3623,
+      "cost_cny": 105.93,
+      "images": 0
+    },
+    {
+      "date": "2026-10-12",
+      "tokens": 547690855,
+      "requests": 7383,
+      "cost_cny": 184.8,
+      "images": 0
+    },
+    {
+      "date": "2026-10-13",
+      "tokens": 396233928,
+      "requests": 7485,
+      "cost_cny": 132.41,
+      "images": 7
+    },
+    {
+      "date": "2026-10-14",
+      "tokens": 578219790,
+      "requests": 7637,
+      "cost_cny": 195.02,
+      "images": 0
+    },
+    {
+      "date": "2026-10-15",
+      "tokens": 451517244,
+      "requests": 7429,
+      "cost_cny": 168.46,
+      "images": 0
+    },
+    {
+      "date": "2026-10-16",
+      "tokens": 434523418,
+      "requests": 6922,
+      "cost_cny": 151.96,
+      "images": 3
+    },
+    {
+      "date": "2026-10-17",
+      "tokens": 282820392,
+      "requests": 4431,
+      "cost_cny": 94.36,
+      "images": 1
+    },
+    {
+      "date": "2026-10-18",
+      "tokens": 307401780,
+      "requests": 5130,
+      "cost_cny": 152.02,
+      "images": 0
+    },
+    {
+      "date": "2026-10-19",
+      "tokens": 462885585,
+      "requests": 6330,
+      "cost_cny": 187.29,
+      "images": 0
+    },
+    {
+      "date": "2026-10-20",
+      "tokens": 769659245,
+      "requests": 11159,
+      "cost_cny": 310.42,
+      "images": 4
+    },
+    {
+      "date": "2026-10-21",
+      "tokens": 465687595,
+      "requests": 5963,
+      "cost_cny": 168.63,
+      "images": 0
+    },
+    {
+      "date": "2026-10-22",
+      "tokens": 579479840,
+      "requests": 7155,
+      "cost_cny": 202.31,
+      "images": 2
+    },
+    {
+      "date": "2026-10-23",
+      "tokens": 342224771,
+      "requests": 3746,
+      "cost_cny": 112.81,
+      "images": 0
+    },
+    {
+      "date": "2026-10-24",
+      "tokens": 261530013,
+      "requests": 3282,
+      "cost_cny": 116.59,
+      "images": 0
+    },
+    {
+      "date": "2026-10-25",
+      "tokens": 213448047,
+      "requests": 3217,
+      "cost_cny": 74.89,
+      "images": 0
+    },
+    {
+      "date": "2026-10-26",
+      "tokens": 412285149,
+      "requests": 5487,
+      "cost_cny": 171.81,
+      "images": 0
+    },
+    {
+      "date": "2026-10-27",
+      "tokens": 362605127,
+      "requests": 5821,
+      "cost_cny": 145.77,
+      "images": 0
+    },
+    {
+      "date": "2026-10-28",
+      "tokens": 967599999,
+      "requests": 14348,
+      "cost_cny": 347.13,
+      "images": 0
+    },
+    {
+      "date": "2026-10-29",
+      "tokens": 515089498,
+      "requests": 6966,
+      "cost_cny": 138.02,
+      "images": 0
+    },
+    {
+      "date": "2026-10-30",
+      "tokens": 581551503,
+      "requests": 8636,
+      "cost_cny": 241.86,
+      "images": 0
+    },
+    {
+      "date": "2026-10-31",
+      "tokens": 271639169,
+      "requests": 3753,
+      "cost_cny": 88.93,
+      "images": 0
+    },
+    {
+      "date": "2026-11-01",
+      "tokens": 220723368,
+      "requests": 2995,
+      "cost_cny": 73.85,
+      "images": 0
+    },
+    {
+      "date": "2026-11-02",
+      "tokens": 581563238,
+      "requests": 11708,
+      "cost_cny": 210.02,
+      "images": 0
+    },
+    {
+      "date": "2026-11-03",
+      "tokens": 452323156,
+      "requests": 6561,
+      "cost_cny": 207.73,
+      "images": 3
+    },
+    {
+      "date": "2026-11-04",
+      "tokens": 0,
+      "requests": 0,
+      "cost_cny": 0.0,
+      "images": 0
+    },
+    {
+      "date": "2026-11-05",
+      "tokens": 585998757,
+      "requests": 8180,
+      "cost_cny": 229.51,
+      "images": 0
+    },
+    {
+      "date": "2026-11-06",
+      "tokens": 545575927,
+      "requests": 6890,
+      "cost_cny": 213.22,
+      "images": 2
+    },
+    {
+      "date": "2026-11-07",
+      "tokens": 255793927,
+      "requests": 3313,
+      "cost_cny": 85.26,
+      "images": 0
+    },
+    {
+      "date": "2026-11-08",
+      "tokens": 307113866,
+      "requests": 5481,
+      "cost_cny": 118.32,
+      "images": 0
+    },
+    {
+      "date": "2026-11-09",
+      "tokens": 682559200,
+      "requests": 9049,
+      "cost_cny": 227.13,
+      "images": 0
+    },
+    {
+      "date": "2026-11-10",
+      "tokens": 399794494,
+      "requests": 5381,
+      "cost_cny": 144.91,
+      "images": 0
+    },
+    {
+      "date": "2026-11-11",
+      "tokens": 806300520,
+      "requests": 12270,
+      "cost_cny": 358.84,
+      "images": 0
+    },
+    {
+      "date": "2026-11-12",
+      "tokens": 467683189,
+      "requests": 5741,
+      "cost_cny": 170.45,
+      "images": 0
+    },
+    {
+      "date": "2026-11-13",
+      "tokens": 515717713,
+      "requests": 7295,
+      "cost_cny": 235.08,
+      "images": 2
+    },
+    {
+      "date": "2026-11-14",
+      "tokens": 387397065,
+      "requests": 5307,
+      "cost_cny": 128.0,
+      "images": 3
+    },
+    {
+      "date": "2026-11-15",
+      "tokens": 227045646,
+      "requests": 2931,
+      "cost_cny": 77.49,
+      "images": 0
+    },
+    {
+      "date": "2026-11-16",
+      "tokens": 484048629,
+      "requests": 7162,
+      "cost_cny": 179.06,
+      "images": 0
+    },
+    {
+      "date": "2026-11-17",
+      "tokens": 600453775,
+      "requests": 8332,
+      "cost_cny": 225.13,
+      "images": 0
+    },
+    {
+      "date": "2026-11-18",
+      "tokens": 542699980,
+      "requests": 6841,
+      "cost_cny": 196.64,
+      "images": 0
+    },
+    {
+      "date": "2026-11-19",
+      "tokens": 1244000000,
+      "requests": 17463,
+      "cost_cny": 854.69,
+      "images": 27
+    },
+    {
+      "date": "2026-11-20",
+      "tokens": 561840750,
+      "requests": 8396,
+      "cost_cny": 199.65,
+      "images": 0
+    },
+    {
+      "date": "2026-11-21",
+      "tokens": 408964305,
+      "requests": 5607,
+      "cost_cny": 167.47,
+      "images": 0
+    },
+    {
+      "date": "2026-11-22",
+      "tokens": 223301764,
+      "requests": 3358,
+      "cost_cny": 84.53,
+      "images": 0
+    },
+    {
+      "date": "2026-11-23",
+      "tokens": 618527520,
+      "requests": 9738,
+      "cost_cny": 262.73,
+      "images": 1
+    },
+    {
+      "date": "2026-11-24",
+      "tokens": 671166358,
+      "requests": 10808,
+      "cost_cny": 257.92,
+      "images": 0
+    },
+    {
+      "date": "2026-11-25",
+      "tokens": 354480744,
+      "requests": 4828,
+      "cost_cny": 106.11,
+      "images": 0
+    },
+    {
+      "date": "2026-11-26",
+      "tokens": 763190485,
+      "requests": 10732,
+      "cost_cny": 291.38,
+      "images": 3
+    },
+    {
+      "date": "2026-11-27",
+      "tokens": 451166299,
+      "requests": 8389,
+      "cost_cny": 178.78,
+      "images": 5
+    },
+    {
+      "date": "2026-11-28",
+      "tokens": 256520080,
+      "requests": 4051,
+      "cost_cny": 100.57,
+      "images": 0
+    },
+    {
+      "date": "2026-11-29",
+      "tokens": 248799541,
+      "requests": 2667,
+      "cost_cny": 97.19,
+      "images": 0
+    },
+    {
+      "date": "2026-11-30",
+      "tokens": 457749093,
+      "requests": 5732,
+      "cost_cny": 149.85,
+      "images": 0
+    },
+    {
+      "date": "2026-12-01",
+      "tokens": 0,
+      "requests": 0,
+      "cost_cny": 0.0,
+      "images": 0
+    },
+    {
+      "date": "2026-12-02",
+      "tokens": 480071074,
+      "requests": 6056,
+      "cost_cny": 176.73,
+      "images": 1
+    },
+    {
+      "date": "2026-12-03",
+      "tokens": 625971561,
+      "requests": 9360,
+      "cost_cny": 250.11,
+      "images": 4
+    },
+    {
+      "date": "2026-12-04",
+      "tokens": 357415913,
+      "requests": 5050,
+      "cost_cny": 163.81,
+      "images": 0
+    },
+    {
+      "date": "2026-12-05",
+      "tokens": 232535735,
+      "requests": 3829,
+      "cost_cny": 82.68,
+      "images": 1
+    },
+    {
+      "date": "2026-12-06",
+      "tokens": 255893748,
+      "requests": 4616,
+      "cost_cny": 94.33,
+      "images": 0
+    },
+    {
+      "date": "2026-12-07",
+      "tokens": 0,
+      "requests": 0,
+      "cost_cny": 0.0,
+      "images": 0
+    },
+    {
+      "date": "2026-12-08",
+      "tokens": 421422673,
+      "requests": 5878,
+      "cost_cny": 150.5,
+      "images": 7
+    },
+    {
+      "date": "2026-12-09",
+      "tokens": 481782923,
+      "requests": 7999,
+      "cost_cny": 208.61,
+      "images": 1
+    },
+    {
+      "date": "2026-12-10",
+      "tokens": 429825169,
+      "requests": 6592,
+      "cost_cny": 136.58,
+      "images": 0
+    },
+    {
+      "date": "2026-12-11",
+      "tokens": 1012000000,
+      "requests": 14316,
+      "cost_cny": 494.29,
+      "images": 0
+    },
+    {
+      "date": "2026-12-12",
+      "tokens": 241007214,
+      "requests": 3291,
+      "cost_cny": 88.16,
+      "images": 0
+    },
+    {
+      "date": "2026-12-13",
+      "tokens": 323232425,
+      "requests": 4632,
+      "cost_cny": 129.88,
+      "images": 4
+    },
+    {
+      "date": "2026-12-14",
+      "tokens": 592969726,
+      "requests": 8284,
+      "cost_cny": 217.51,
+      "images": 0
+    },
+    {
+      "date": "2026-12-15",
+      "tokens": 642715282,
+      "requests": 9890,
+      "cost_cny": 213.59,
+      "images": 0
+    },
+    {
+      "date": "2026-12-16",
+      "tokens": 435575987,
+      "requests": 6012,
+      "cost_cny": 154.87,
+      "images": 0
+    },
+    {
+      "date": "2026-12-17",
+      "tokens": 454037341,
+      "requests": 6364,
+      "cost_cny": 152.67,
+      "images": 0
+    },
+    {
+      "date": "2026-12-18",
+      "tokens": 411258603,
+      "requests": 6611,
+      "cost_cny": 146.36,
+      "images": 0
+    },
+    {
+      "date": "2026-12-19",
+      "tokens": 268283812,
+      "requests": 3979,
+      "cost_cny": 100.4,
+      "images": 1
+    },
+    {
+      "date": "2026-12-20",
+      "tokens": 0,
+      "requests": 0,
+      "cost_cny": 0.0,
+      "images": 0
+    },
+    {
+      "date": "2026-12-21",
+      "tokens": 426084472,
+      "requests": 5429,
+      "cost_cny": 133.92,
+      "images": 0
+    },
+    {
+      "date": "2026-12-22",
+      "tokens": 455147620,
+      "requests": 6408,
+      "cost_cny": 152.03,
+      "images": 9
+    },
+    {
+      "date": "2026-12-23",
+      "tokens": 578437025,
+      "requests": 8947,
+      "cost_cny": 233.7,
+      "images": 11
+    }
+  ],
+  "monthly": [
+    {
+      "month": "2026-01",
+      "tokens": 5937569646,
+      "requests": 87715,
+      "cost_cny": 2292.65,
+      "active_days": 29
+    },
+    {
+      "month": "2026-02",
+      "tokens": 4177386267,
+      "requests": 59972,
+      "cost_cny": 1563.0,
+      "active_days": 24
+    },
+    {
+      "month": "2026-03",
+      "tokens": 9029898623,
+      "requests": 135577,
+      "cost_cny": 3319.49,
+      "active_days": 30
+    },
+    {
+      "month": "2026-04",
+      "tokens": 7784359089,
+      "requests": 113788,
+      "cost_cny": 3062.25,
+      "active_days": 26
+    },
+    {
+      "month": "2026-05",
+      "tokens": 11193457955,
+      "requests": 155978,
+      "cost_cny": 4104.72,
+      "active_days": 28
+    },
+    {
+      "month": "2026-06",
+      "tokens": 9857292975,
+      "requests": 144797,
+      "cost_cny": 3762.8,
+      "active_days": 28
+    },
+    {
+      "month": "2026-07",
+      "tokens": 8750614121,
+      "requests": 127469,
+      "cost_cny": 3271.09,
+      "active_days": 28
+    },
+    {
+      "month": "2026-08",
+      "tokens": 9379534735,
+      "requests": 140221,
+      "cost_cny": 3395.61,
+      "active_days": 29
+    },
+    {
+      "month": "2026-09",
+      "tokens": 11373930782,
+      "requests": 162901,
+      "cost_cny": 4370.33,
+      "active_days": 30
+    },
+    {
+      "month": "2026-10",
+      "tokens": 11568778931,
+      "requests": 165897,
+      "cost_cny": 4269.41,
+      "active_days": 26
+    },
+    {
+      "month": "2026-11",
+      "tokens": 14322499389,
+      "requests": 207206,
+      "cost_cny": 5831.51,
+      "active_days": 29
+    },
+    {
+      "month": "2026-12",
+      "tokens": 9125668303,
+      "requests": 133543,
+      "cost_cny": 3480.73,
+      "active_days": 20
+    }
+  ],
+  "by_app": [
+    {
+      "app": "claude",
+      "tokens": 46687911189,
+      "requests": 813465,
+      "cost_cny": 24217.05,
+      "share": 0.415
+    },
+    {
+      "app": "codex",
+      "tokens": 29812762566,
+      "requests": 455540,
+      "cost_cny": 9365.46,
+      "share": 0.265
+    },
+    {
+      "app": "kimi",
+      "tokens": 10575093137,
+      "requests": 113885,
+      "cost_cny": 2124.59,
+      "share": 0.094
+    },
+    {
+      "app": "trae_cn",
+      "tokens": 6975061430,
+      "requests": 73212,
+      "cost_cny": 1834.46,
+      "share": 0.062
+    },
+    {
+      "app": "qoder",
+      "tokens": 4837542605,
+      "requests": 52062,
+      "cost_cny": 1413.65,
+      "share": 0.043
+    },
+    {
+      "app": "minimax_code",
+      "tokens": 4050035669,
+      "requests": 45554,
+      "cost_cny": 917.23,
+      "share": 0.036
+    },
+    {
+      "app": "workbuddy",
+      "tokens": 2475021798,
+      "requests": 22777,
+      "cost_cny": 678.06,
+      "share": 0.022
+    },
+    {
+      "app": "antigravity",
+      "tokens": 1912516844,
+      "requests": 19523,
+      "cost_cny": 628.75,
+      "share": 0.017
+    },
+    {
+      "app": "dreamina",
+      "tokens": 1462512881,
+      "requests": 9762,
+      "cost_cny": 587.65,
+      "share": 0.013
+    },
+    {
+      "app": "zcode",
+      "tokens": 1350011890,
+      "requests": 11388,
+      "cost_cny": 335.33,
+      "share": 0.012
+    },
+    {
+      "app": "deepseek_api",
+      "tokens": 1237510899,
+      "requests": 8135,
+      "cost_cny": 189.86,
+      "share": 0.011
+    },
+    {
+      "app": "opencode",
+      "tokens": 1125009908,
+      "requests": 9761,
+      "cost_cny": 431.5,
+      "share": 0.01
+    }
+  ],
+  "by_model": [
+    {
+      "model": "claude-opus-4-8",
+      "app": "claude",
+      "tokens": 21968333253,
+      "requests": 319283,
+      "cost_cny": 17043.99,
+      "share": 0.1953
+    },
+    {
+      "model": "claude-sonnet-4-6",
+      "app": "claude",
+      "tokens": 19077763088,
+      "requests": 277272,
+      "cost_cny": 7590.44,
+      "share": 0.1696
+    },
+    {
+      "model": "gpt-5.3-codex",
+      "app": "codex",
+      "tokens": 17343420989,
+      "requests": 252065,
+      "cost_cny": 6072.35,
+      "share": 0.1542
+    },
+    {
+      "model": "gpt-5.2",
+      "app": "codex",
+      "tokens": 8093596461,
+      "requests": 117631,
+      "cost_cny": 1996.52,
+      "share": 0.0719
+    },
+    {
+      "model": "kimi-k3",
+      "app": "kimi",
+      "tokens": 7168614009,
+      "requests": 104187,
+      "cost_cny": 1568.69,
+      "share": 0.0637
+    },
+    {
+      "model": "claude-haiku-4-5",
+      "app": "claude",
+      "tokens": 6937368396,
+      "requests": 100826,
+      "cost_cny": 828.05,
+      "share": 0.0617
+    },
+    {
+      "model": "trae-solo-2",
+      "app": "trae_cn",
+      "tokens": 6012385943,
+      "requests": 87383,
+      "cost_cny": 1722.34,
+      "share": 0.0534
+    },
+    {
+      "model": "gpt-5.3-mini",
+      "app": "codex",
+      "tokens": 5203026297,
+      "requests": 75620,
+      "cost_cny": 455.43,
+      "share": 0.0462
+    },
+    {
+      "model": "qoder-pro",
+      "app": "qoder",
+      "tokens": 4624912264,
+      "requests": 67217,
+      "cost_cny": 1472.09,
+      "share": 0.0411
+    },
+    {
+      "model": "MiniMax-M3",
+      "app": "minimax_code",
+      "tokens": 4046798231,
+      "requests": 58815,
+      "cost_cny": 998.26,
+      "share": 0.036
+    },
+    {
+      "model": "kimi-k2.5",
+      "app": "kimi",
+      "tokens": 3699929811,
+      "requests": 53774,
+      "cost_cny": 441.63,
+      "share": 0.0329
+    },
+    {
+      "model": "workbuddy-pro",
+      "app": "workbuddy",
+      "tokens": 2543701745,
+      "requests": 36970,
+      "cost_cny": 759.04,
+      "share": 0.0226
+    },
+    {
+      "model": "antigravity-agent",
+      "app": "antigravity",
+      "tokens": 1965587712,
+      "requests": 28567,
+      "cost_cny": 703.84,
+      "share": 0.0175
+    },
+    {
+      "model": "zcode-air",
+      "app": "zcode",
+      "tokens": 1387473679,
+      "requests": 20165,
+      "cost_cny": 375.38,
+      "share": 0.0123
+    },
+    {
+      "model": "deepseek-v4",
+      "app": "deepseek_api",
+      "tokens": 1271850872,
+      "requests": 18485,
+      "cost_cny": 212.53,
+      "share": 0.0113
+    },
+    {
+      "model": "glm-5",
+      "app": "opencode",
+      "tokens": 1156228066,
+      "requests": 16804,
+      "cost_cny": 483.01,
+      "share": 0.0103
+    }
+  ],
+  "peaks": {
+    "best_day": {
+      "date": "2026-05-14",
+      "tokens": 1682000000,
+      "cost_cny": 433.87
+    },
+    "best_cost_day": {
+      "date": "2026-11-19",
+      "tokens": 1244000000,
+      "cost_cny": 854.69
+    },
+    "best_month": {
+      "month": "2026-11",
+      "tokens": 14322499389,
+      "cost_cny": 5831.51
+    },
+    "longest_streak": {
+      "days": 37,
+      "start": "2026-08-26",
+      "end": "2026-10-01"
+    },
+    "avg_tokens_per_active_day": 344039727.3,
+    "avg_cost_per_active_day": 130.65
+  },
+  "collection": {
+    "medals_earned_in_year": [
+      {
+        "id": "life_10",
+        "name": "十亿里程",
+        "category_name": "累计里程",
+        "tier": "bronze",
+        "symbol": "road.lanes",
+        "earned_on": "2026-01-12"
+      },
+      {
+        "id": "streak_7",
+        "name": "一周不停",
+        "category_name": "连续出勤",
+        "tier": "bronze",
+        "symbol": "calendar",
+        "earned_on": "2026-01-19"
+      },
+      {
+        "id": "day_1",
+        "name": "亿级玩家",
+        "category_name": "单日巅峰",
+        "tier": "bronze",
+        "symbol": "sun.min.fill",
+        "earned_on": "2026-02-08"
+      },
+      {
+        "id": "apps_3",
+        "name": "三栖开发",
+        "category_name": "多端并用",
+        "tier": "bronze",
+        "symbol": "square.stack.3d.up.fill",
+        "earned_on": "2026-02-21"
+      },
+      {
+        "id": "streak_30",
+        "name": "月度常驻",
+        "category_name": "连续出勤",
+        "tier": "silver",
+        "symbol": "calendar.circle.fill",
+        "earned_on": "2026-03-09"
+      },
+      {
+        "id": "pr_1",
+        "name": "刷新纪录",
+        "category_name": "个人纪录",
+        "tier": "bronze",
+        "symbol": "chart.line.uptrend.xyaxis",
+        "earned_on": "2026-03-15"
+      },
+      {
+        "id": "day_5",
+        "name": "五亿狂飙",
+        "category_name": "单日巅峰",
+        "tier": "silver",
+        "symbol": "sun.max.fill",
+        "earned_on": "2026-05-14"
+      },
+      {
+        "id": "img_day_10",
+        "name": "灵感速写",
+        "category_name": "单日出图",
+        "tier": "bronze",
+        "symbol": "pencil.and.scribble",
+        "earned_on": "2026-05-14"
+      },
+      {
+        "id": "life_100",
+        "name": "百亿里程",
+        "category_name": "累计里程",
+        "tier": "silver",
+        "symbol": "airplane",
+        "earned_on": "2026-06-01"
+      },
+      {
+        "id": "cost_life_10k",
+        "name": "万元户",
+        "category_name": "累计估算价值",
+        "tier": "bronze",
+        "symbol": "house.fill",
+        "earned_on": "2026-07-22"
+      },
+      {
+        "id": "img_life_100",
+        "name": "百图集",
+        "category_name": "累计出图",
+        "tier": "bronze",
+        "symbol": "photo.fill",
+        "earned_on": "2026-08-08"
+      },
+      {
+        "id": "apps_5",
+        "name": "五路并进",
+        "category_name": "多端并用",
+        "tier": "silver",
+        "symbol": "square.grid.3x3.fill",
+        "earned_on": "2026-09-03"
+      },
+      {
+        "id": "apps_8",
+        "name": "全家桶",
+        "category_name": "多端并用",
+        "tier": "gold",
+        "symbol": "shippingbox.fill",
+        "earned_on": "2026-11-19"
+      },
+      {
+        "id": "day_10",
+        "name": "十亿日",
+        "category_name": "单日巅峰",
+        "tier": "gold",
+        "symbol": "sparkles",
+        "earned_on": "2026-11-19"
+      },
+      {
+        "id": "life_1000",
+        "name": "千亿里程",
+        "category_name": "累计里程",
+        "tier": "gold",
+        "symbol": "globe.asia.australia.fill",
+        "earned_on": "2026-11-19"
+      }
+    ],
+    "medals_earned_total": 17,
+    "medals_total": 48,
+    "cards_collected_in_year": 34,
+    "cards_distinct_in_year": 12,
+    "cards_total": 50,
+    "cards_distinct_total": 13,
+    "catalog_size": 17,
+    "by_rarity_in_year": {
+      "common": 14,
+      "rare": 9,
+      "epic": 7,
+      "legendary": 3,
+      "faded": 1
+    },
+    "recent_in_year": [
+      {
+        "card": "q7_full",
+        "name": "七日满贯",
+        "rarity": "legendary",
+        "at": {
+          "epoch_seconds": 1797945240,
+          "utc": "2026-12-22T13:14:00Z",
+          "display": "2026-12-22 21:14"
+        },
+        "detail": "7 天窗口用量用满，额度拉满的一周。"
+      },
+      {
+        "card": "q5_90",
+        "name": "九成功力",
+        "rarity": "epic",
+        "at": {
+          "epoch_seconds": 1797849720,
+          "utc": "2026-12-21T10:42:00Z",
+          "display": "2026-12-21 18:42"
+        },
+        "detail": "5 小时窗口用量达到 90%。"
+      },
+      {
+        "card": "q5_80",
+        "name": "八分饱",
+        "rarity": "rare",
+        "at": {
+          "epoch_seconds": 1797750420,
+          "utc": "2026-12-20T07:07:00Z",
+          "display": "2026-12-20 15:07"
+        },
+        "detail": "5 小时窗口用量达到 80%。"
+      },
+      {
+        "card": "q7_90",
+        "name": "极限一周",
+        "rarity": "epic",
+        "at": {
+          "epoch_seconds": 1797694560,
+          "utc": "2026-12-19T15:36:00Z",
+          "display": "2026-12-19 23:36"
+        },
+        "detail": "7 天窗口用量达到 90%。"
+      },
+      {
+        "card": "rc_saved",
+        "name": "物尽其用",
+        "rarity": "epic",
+        "at": {
+          "epoch_seconds": 1797560460,
+          "utc": "2026-12-18T02:21:00Z",
+          "display": "2026-12-18 10:21"
+        },
+        "detail": "重置卡在过期前用掉。"
+      },
+      {
+        "card": "q7_80",
+        "name": "周常达人",
+        "rarity": "rare",
+        "at": {
+          "epoch_seconds": 1797516300,
+          "utc": "2026-12-17T14:05:00Z",
+          "display": "2026-12-17 22:05"
+        },
+        "detail": "7 天窗口用量达到 80%。"
+      },
+      {
+        "card": "rc_wasted",
+        "name": "白白过期",
+        "rarity": "faded",
+        "at": {
+          "epoch_seconds": 1797350400,
+          "utc": "2026-12-15T16:00:00Z",
+          "display": "2026-12-16 00:00"
+        },
+        "detail": "重置卡没用就过期了。"
+      },
+      {
+        "card": "ck_daily",
+        "name": "每日签到",
+        "rarity": "common",
+        "at": {
+          "epoch_seconds": 1797296520,
+          "utc": "2026-12-15T01:02:00Z",
+          "display": "2026-12-15 09:02"
+        },
+        "detail": "领到当天的签到积分。"
+      }
+    ],
+    "stats": {
+      "lifetime_tokens": 136680990816,
+      "lifetime_cost_cny": 52363.59,
+      "longest_streak": 37,
+      "active_days": 405
+    }
+  },
+  "notes": {
+    "sources_without_daily_detail": [
+      "kimi_desktop"
+    ],
+    "unpriced_models": [
+      "minimax-design-media",
+      "dreamina-seedance-1.5"
+    ],
+    "has_synced_devices": true,
+    "includes_restored": true
+  }
+}

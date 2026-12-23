@@ -1,7 +1,7 @@
 <!-- WORKSPACE-STATUS-START -->
 ## 当前入口与目录约定
 
-本地 macOS 最新候选为 0.13.9。GitHub Releases 当前为 0.13.8。Windows Alpha 已合入高 DPI 布局和 CI 隔离修复，本轮未重新构建 Windows 安装包。
+当前发布版本为 0.15.0（更新源 update.joycine.xyz）。GitHub Releases 最新为 0.14.0（本轮只更新 Sparkle 源）。Windows Alpha 已合入高 DPI 布局和 CI 隔离修复，本轮未重新构建 Windows 安装包。
 
 - 目录导览：[STRUCTURE.md](STRUCTURE.md)；AI 接手先读 [AGENTS.md](AGENTS.md)，共享知识入口在 [docs/agent-knowledge/README.md](docs/agent-knowledge/README.md)。
 - [版本记录](CHANGELOG.md) · [macOS 发布与构建](release/README.md) · [Windows Alpha](windows/QUICK_START.md)。
@@ -26,7 +26,7 @@ python3 -m agent_meter verify        # 本机账本独立重算对账
 <p align="center">
   <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14+" />
   <img src="https://img.shields.io/badge/Windows-x64%20Alpha-0078D4?logo=windows" alt="Windows x64 Alpha" />
-  <img src="https://img.shields.io/badge/Source-v0.13.9-blue" alt="Version v0.13.3" />
+  <img src="https://img.shields.io/badge/Source-v0.15.0-blue" alt="Version v0.15.0" />
   <img src="https://img.shields.io/badge/Security-Read--only%20by%20default-red" alt="Read-only by default" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green" alt="License: MIT" /></a>
 </p>
@@ -58,6 +58,7 @@ AgentMeter 常驻在菜单栏（Windows 上在托盘），默认**只读**地把
 | 🔮 | **重置预测** | 汇总第三方追踪站公布的 ChatGPT / Codex 全员重置概率与已公告的重置时间，用 Q 版 Tibo 重置器展示；另附 Claude 等厂商的重置新闻。概率和新闻从不弹通知。 |
 | 🎴 | **收集册** | 额度窗口用量每越过一档就掉一张卡，另有 46 枚按本机历史重算的奖章；已获得的奖章是实时光照的 3D 金属币。 |
 | 🖼️ | **报告与分享图** | 七种风格的竖版分享卡，一键复制或保存 PNG，可选简洁或完整复盘。 |
+| 🎆 | **年度总结** | 独立 3D 窗口回顾全年 Token、费用、峰值与奖章卡牌，可导出离线单文件 HTML；入口可用到 2027-01-31。 |
 | 🐾 | **桌宠** | 可选的桌面伙伴，把额度、会话和提醒翻译成动作与表情；内置 7 个形象。 |
 | 🧭 | **进程监控** | 只列出由 harness 启动的进程：进程树、CPU、内存和监听端口，命令行已脱敏。 |
 | 🎨 | **七套界面风格** | 极简、原生、瓷白、极光、钛影、霓虹、棱镜，一键切换。 |

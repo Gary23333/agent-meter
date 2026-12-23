@@ -792,6 +792,31 @@ final class UsageStore {
         }
     }
 
+    /// 年度总结投影（GET /v1/year-summary）。窗口刚打开时后端可能还在启动，
+    /// 这里先等 bootstrap 完成，再在需要时拉起本机后端并重试一次。
+    func fetchYearSummary(year: Int = YearSummaryRules.year) async throws -> JSON? {
+        guard !isPreview else { throw YearSummaryError.backendUnavailable("预览模式不连接后端。") }
+        if client == nil { await bootstrap() }
+        if bootstrapping || phase == .starting {
+            for _ in 0..<80 {
+                if !bootstrapping && phase != .starting { break }
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+        }
+        guard let client else {
+            throw YearSummaryError.backendUnavailable(errorMessage ?? BackendError.unreachable.localizedDescription)
+        }
+        if !(await client.healthy()) { try await ensureBackend(client) }
+        do {
+            let json = try await client.getYearSummary(year: year)
+            return YearSummaryPayload(json).isEmpty ? nil : json
+        } catch BackendError.unreachable {
+            try await ensureBackend(client)
+            let json = try await client.getYearSummary(year: year)
+            return YearSummaryPayload(json).isEmpty ? nil : json
+        }
+    }
+
     func loadStatus(force: Bool = false) async {
         guard !isStatusLoading else { return }
         guard let client else {

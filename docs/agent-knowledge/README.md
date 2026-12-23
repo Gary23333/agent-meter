@@ -1,5 +1,11 @@
 # Agent 用量菜单栏应用共享知识
 
+2026-12-23 2026 年终总结板块（独立窗口 + 可导出 3D 单文件 HTML）：
+- **后端**：`agent_meter/year_summary.py` 的 `compute_year_summary` 按 `Asia/Shanghai` 自然年汇总本机快照 `daily_models`（缺失回退 `daily_buckets`，跳过 `codexbar:`）、恢复归档 `usage_archive.restored_sections` 与已同步设备 `sync_usage.remote_token_rows`；费用按本机价格表谷价估算（`basis=daily_rollup_base_price_no_peak_split`，未计价模型进入 `notes.unpriced_models` 且 `cost_is_lower_bound`）；输出 totals/daily/monthly/by_app/by_model/peaks/collection/notes。路由 `GET /v1/year-summary?year=2026`（只读缓存投影，年份非 2000–2100 返回 400）。测试 `tests/test_year_summary.py`。
+- **3D 页面**：仓库根 `year-summary/`（`index.html`、`style.css`、`app.js`、`vendor/three.global.js`、`sample.json` 开发样例）。深空霓虹风格：WebGL 星空/能量球 + CSS 3D 2026、月度 3D 柱图（射线悬停）、全年热力图、应用领奖台、模型榜、3D 旋转奖章与卡牌稀有度；无外链，WebGL2 不可用与 `prefers-reduced-motion` 均有降级。`three.global.js` 由 `pets/runtime/vendor/three.pet.min.js` 末尾 `export{...}` 机械转成 `window.THREE`。
+- **macOS 窗口**：`YearSummaryModel.swift`（规则/资源定位/Payload）、`YearSummaryHTML.swift`（四个标记内联与 `</script>`/U+2028 转义）、`YearSummaryView.swift`、`YearSummaryWindow.swift`；`UsageStore.fetchYearSummary` → `BackendClient.getYearSummary`。面板设置菜单在 `YearSummaryRules.isAvailable()` 时显示「2026 年终总结…」，可用期为 2026-01-01 00:00 至 2027-02-01 00:00（北京时间，之后自动隐藏，代码保留复用）。`build-app.sh` 将模板拷入 `Contents/Resources/YearSummary`（不含 `sample.json`）。Swift 测试 `YearSummaryTests.swift`。
+- **验证**：Python 14 项与 Swift 203 项全过；用本机 `.runtime` 真实数据跑通 `compute_year_summary` 并按 Swift 同口径组装单文件（约 759 KB）在 Chrome 无头下渲染 9 个分区，0 异常/0 console 错误。
+
 2026-12-10 v0.14.0 登录持久化与历史用量归档：
 - **登录持久化 P0/P1**：Keychain 写入/删除显式抛错，成功后才更新内存与后端；断开先取消并排空续期，再清理 Keychain、后端、WebKit store 与续期元数据，部分失败持久化待清理标记，旧代次任务不能复活账户。启动授权、不可读、续期失败/暂停、保存失败均逐 slot 展示，支持显式授权读取和手动续期。自动续期仍只有 TRAE。
 - **用量持久化**：`agent_meter/usage_archive.py` 独立保存按天/来源/应用/模型的高水位归档（Token、图片、本地积分），同一语义不因第三方账本删除而下降，语义变化以新观测为准。首次从原始 snapshot 播种；归档损坏保留 `usage-archive-damaged.json`，读写失败或超安全体积停止上传。
