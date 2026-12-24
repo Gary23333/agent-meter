@@ -1,5 +1,11 @@
 # Agent 用量菜单栏应用共享知识
 
+2026-12-24 v0.15.1 年终总结入口卡片 + 全屏逐页翻页 + 竖版分享卡：
+- **入口卡片**：`YearSummaryEntryCard` 加到面板「账户额度」与「消耗」页顶部，点击直接打开独立窗口，原 `⋯` 菜单「2026 年终总结…」保留；仅 2026-01-01 00:00 ~ 2027-02-01 00:00（北京时间）显示，过后自动隐藏；适配 7 套主题与明暗色。
+- **全屏逐页翻页**：`year-summary/` 从长滚动改为 9 页一屏一页（封面、总量与结构、月度 3D 柱图+峰值卡、日历热力图、应用 3D 领奖台、模型榜、奖章墙、卡牌收藏、分享卡+口径页脚）；底部固定导航（`01 / 09`、圆点跳转、上一页/下一页），支持键盘方向键/PageUp/PageDown/空格/Home/End 与 Scroll-snap 滚轮/触控板/触屏滑动；进入页触发动画、离开停止；`prefers-reduced-motion` 与 WebGL2 不可用仍有降级；四个 Swift 内联标记不变，单文件导出与离线打开继续可用。
+- **竖版分享卡**：第 9 页 Canvas 实时绘制 1080×1920（9:16）深空霓虹年度卡（2026 主视觉、四个核心数字、Top 应用、Top 模型、最卷一天/最佳月份/最长连续、奖章与卡牌数、数据截至与口径），缩放预览 +「保存竖版分享卡 PNG」；普通浏览器下载 `AgentMeter-2026年度分享卡.png`，WKWebView 经 `window.webkit.messageHandlers.yearSummary.postMessage({type:"saveShareCard", fileName, pngBase64})` 原生桥由 `YearSummaryShareCard` 清洗文件名、校验 PNG 后弹保存面板写盘。
+- **验证与发布**：Python 1229（跳过 1）、Swift 205、桌宠 Node 28 与内置形象包校验全过；仅更新 Sparkle 源 update.joycine.xyz，GitHub Releases 最新仍为 0.14.0，差分基线 0.14.0 与 0.15.0。见[版本说明](../release-v0.15.1.md)。
+
 2026-12-23 2026 年终总结板块（独立窗口 + 可导出 3D 单文件 HTML）：
 - **后端**：`agent_meter/year_summary.py` 的 `compute_year_summary` 按 `Asia/Shanghai` 自然年汇总本机快照 `daily_models`（缺失回退 `daily_buckets`，跳过 `codexbar:`）、恢复归档 `usage_archive.restored_sections` 与已同步设备 `sync_usage.remote_token_rows`；费用按本机价格表谷价估算（`basis=daily_rollup_base_price_no_peak_split`，未计价模型进入 `notes.unpriced_models` 且 `cost_is_lower_bound`）；输出 totals/daily/monthly/by_app/by_model/peaks/collection/notes。路由 `GET /v1/year-summary?year=2026`（只读缓存投影，年份非 2000–2100 返回 400）。测试 `tests/test_year_summary.py`。
 - **3D 页面**：仓库根 `year-summary/`（`index.html`、`style.css`、`app.js`、`vendor/three.global.js`、`sample.json` 开发样例）。深空霓虹风格：WebGL 星空/能量球 + CSS 3D 2026、月度 3D 柱图（射线悬停）、全年热力图、应用领奖台、模型榜、3D 旋转奖章与卡牌稀有度；无外链，WebGL2 不可用与 `prefers-reduced-motion` 均有降级。`three.global.js` 由 `pets/runtime/vendor/three.pet.min.js` 末尾 `export{...}` 机械转成 `window.THREE`。

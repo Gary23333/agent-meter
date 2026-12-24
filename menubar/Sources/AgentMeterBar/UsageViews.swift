@@ -99,6 +99,7 @@ struct UsageView: View {
         let usage = LocalUsage.mergedAll(snapshot: snapshot, remote: remote, restored: restored, period: period)
         let images = LocalUsage.imageUsage(snapshot: snapshot, remote: remote, restored: restored, period: period)
         VStack(alignment: .leading, spacing: 10) {
+            if YearSummaryRules.isAvailable() { YearSummaryEntryCard() }
             toolbar
 
             if let budget, budget.showsProgress {

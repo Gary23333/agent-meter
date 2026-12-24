@@ -10,6 +10,7 @@ struct AccountsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if YearSummaryRules.isAvailable() { YearSummaryEntryCard() }
             if snapshot.accountSources.isEmpty {
                 Card {
                     Text("暂时没有可显示的账户额度。").font(.system(size: 12)).themeForeground(.secondary)

@@ -135,8 +135,10 @@ struct YearSummaryView: View {
                     .controlSize(.small)
             }
         case .ready(let html):
-            YearSummaryWebView(html: html)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            YearSummaryWebView(html: html) { result in
+                handleShareCard(result)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 
@@ -186,6 +188,31 @@ struct YearSummaryView: View {
         }
     }
 
+    private func handleShareCard(_ result: Result<YearSummaryShareCard.Message, YearSummaryShareCard.ParseError>) {
+        switch result {
+        case .failure(let error):
+            show("保存分享卡失败：\(error.localizedDescription)")
+        case .success(let card):
+            saveShareCard(card)
+        }
+    }
+
+    private func saveShareCard(_ card: YearSummaryShareCard.Message) {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.png]
+        panel.canCreateDirectories = true
+        panel.title = YearSummaryRules.shareCardSaveTitle(year: summaryYear)
+        panel.nameFieldStringValue = card.fileName
+        NSApp.activate(ignoringOtherApps: true)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try card.data.write(to: url, options: .atomic)
+            show("已保存 \(url.lastPathComponent)")
+        } catch {
+            show("保存失败：\(error.localizedDescription)")
+        }
+    }
+
     private func show(_ message: String) {
         toast = message
         Task { @MainActor in
@@ -198,24 +225,49 @@ struct YearSummaryView: View {
 /// 单文件 HTML 的 WebKit 宿主；content 不变时不重复加载，避免 3D 场景重建。
 private struct YearSummaryWebView: NSViewRepresentable {
     let html: String
+    let onShareCard: (Result<YearSummaryShareCard.Message, YearSummaryShareCard.ParseError>) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeCoordinator() -> Coordinator {
+        let coordinator = Coordinator()
+        coordinator.onShareCard = onShareCard
+        return coordinator
+    }
 
     func makeNSView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
+        config.userContentController.add(context.coordinator, name: YearSummaryShareCard.handlerName)
         let view = WKWebView(frame: .zero, configuration: config)
         view.allowsBackForwardNavigationGestures = false
         return view
     }
 
     func updateNSView(_ nsView: WKWebView, context: Context) {
+        context.coordinator.onShareCard = onShareCard
         guard context.coordinator.loadedHTML != html else { return }
         context.coordinator.loadedHTML = html
         nsView.loadHTMLString(html, baseURL: nil)
     }
 
-    final class Coordinator {
+    static func dismantleNSView(_ nsView: WKWebView, coordinator: Coordinator) {
+        nsView.configuration.userContentController.removeScriptMessageHandler(forName: YearSummaryShareCard.handlerName)
+        coordinator.onShareCard = nil
+    }
+
+    final class Coordinator: NSObject, WKScriptMessageHandler {
         var loadedHTML: String?
+        var onShareCard: ((Result<YearSummaryShareCard.Message, YearSummaryShareCard.ParseError>) -> Void)?
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.name == YearSummaryShareCard.handlerName else { return }
+            let body = message.body
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, let onShareCard = self.onShareCard,
+                          let result = YearSummaryShareCard.parse(body: body) else { return }
+                    onShareCard(result)
+                }
+            }
+        }
     }
 }

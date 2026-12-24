@@ -42,6 +42,11 @@ final class YearSummaryTests: XCTestCase {
         XCTAssertEqual(YearSummaryRules.dateRange, "2026.01.01 – 12.31")
         XCTAssertEqual(YearSummaryRules.exportFilename(), "AgentMeter-2026年终总结.html")
         XCTAssertEqual(YearSummaryRules.exportFilename(year: 2025), "AgentMeter-2025年终总结.html")
+        XCTAssertEqual(YearSummaryRules.shareCardFilename(), "AgentMeter-2026年度分享卡.png")
+        XCTAssertEqual(YearSummaryRules.shareCardFilename(year: 2025), "AgentMeter-2025年度分享卡.png")
+        XCTAssertEqual(YearSummaryRules.shareCardSaveTitle(), "保存 2026 年度分享卡")
+        XCTAssertEqual(YearSummaryRules.entrySubtitle, "全年用量 · 费用 · 奖章卡牌")
+        XCTAssertEqual(YearSummaryRules.entryAction, "查看年度报告")
 
         XCTAssertTrue(YearSummaryRules.isAvailable(at: shanghai(2026, 1, 1)))
         XCTAssertTrue(YearSummaryRules.isAvailable(at: shanghai(2026, 12, 15)))
@@ -75,6 +80,73 @@ final class YearSummaryTests: XCTestCase {
         XCTAssertNil(YearSummaryPayload(.null).throughDay)
         XCTAssertEqual(YearSummaryPayload(.null).year, YearSummaryRules.year)
         XCTAssertEqual(YearSummaryPayload(try json(#"{"year":2025}"#)).exportFilename, "AgentMeter-2025年终总结.html")
+    }
+
+    // MARK: 分享卡保存桥
+
+    private let pngBytes = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x01, 0x02])
+    private let defaultShareName = "AgentMeter-2026年度分享卡.png"
+
+    func testShareCardParsesValidPNGAndSanitizesFileName() throws {
+        let base64 = pngBytes.base64EncodedString()
+        let body: [String: Any] = [
+            "type": "saveShareCard",
+            "fileName": "AgentMeter-2026年度分享卡.png",
+            "pngBase64": base64
+        ]
+        let result = try XCTUnwrap(YearSummaryShareCard.parse(body: body))
+        guard case .success(let message) = result else {
+            return XCTFail("合法分享卡应解析成功：\(result)")
+        }
+        XCTAssertEqual(message.data, pngBytes)
+        XCTAssertEqual(message.fileName, "AgentMeter-2026年度分享卡.png")
+
+        func parseName(_ raw: String?) -> String? {
+            var body: [String: Any] = ["type": "saveShareCard", "pngBase64": base64]
+            if let raw { body["fileName"] = raw }
+            guard let result = YearSummaryShareCard.parse(body: body),
+                  case .success(let message) = result else { return nil }
+            return message.fileName
+        }
+        XCTAssertEqual(parseName("../evil.png"), "evil.png")
+        XCTAssertEqual(parseName("dir/sub/card.png"), "card.png")
+        XCTAssertEqual(parseName("a\\b\\note.png"), "note.png")
+        XCTAssertEqual(parseName("evil\u{0000}\nname.png"), "evilname.png")
+        XCTAssertEqual(parseName("  padded.png  "), "padded.png")
+        XCTAssertEqual(parseName("UPPER.PNG"), "UPPER.png")
+        XCTAssertEqual(parseName("photo.jpg"), defaultShareName, "非 png 扩展名回退默认名")
+        XCTAssertEqual(parseName("no-extension"), defaultShareName)
+        XCTAssertEqual(parseName(".png"), defaultShareName)
+        XCTAssertEqual(parseName("   "), defaultShareName)
+        XCTAssertEqual(parseName(nil), defaultShareName)
+
+        let longName = String(repeating: "a", count: 200) + ".png"
+        let truncated = try XCTUnwrap(parseName(longName))
+        XCTAssertEqual(truncated.count, YearSummaryShareCard.maxFileNameLength)
+        XCTAssertTrue(truncated.hasSuffix(".png"))
+        XCTAssertEqual(YearSummaryShareCard.sanitizeFileName("evil.png", year: 2025), "evil.png")
+        XCTAssertEqual(YearSummaryShareCard.sanitizeFileName("evil.jpg", year: 2025), "AgentMeter-2025年度分享卡.png")
+    }
+
+    func testShareCardRejectsInvalidPayloadAndIgnoresOtherMessages() throws {
+        func failure(_ body: Any) -> YearSummaryShareCard.ParseError? {
+            guard let result = YearSummaryShareCard.parse(body: body) else { return nil }
+            guard case .failure(let error) = result else { return nil }
+            return error
+        }
+        XCTAssertEqual(failure(["type": "saveShareCard", "fileName": "a.png", "pngBase64": "!!!not-base64!!!"]), .invalidBase64)
+        XCTAssertEqual(failure(["type": "saveShareCard", "fileName": "a.png", "pngBase64": ""]), .emptyData)
+        XCTAssertEqual(failure(["type": "saveShareCard", "fileName": "a.png", "pngBase64": "  \n "]), .emptyData)
+        XCTAssertEqual(failure(["type": "saveShareCard", "fileName": "a.png"]), .emptyData)
+        XCTAssertEqual(failure(["type": "saveShareCard", "fileName": "a.png", "pngBase64": 123]), .emptyData)
+        let notPNG = Data("hello".utf8).base64EncodedString()
+        XCTAssertEqual(failure(["type": "saveShareCard", "fileName": "a.png", "pngBase64": notPNG]), .notPNG)
+
+        XCTAssertNil(YearSummaryShareCard.parse(body: ["type": "somethingElse", "pngBase64": pngBytes.base64EncodedString()]))
+        XCTAssertNil(YearSummaryShareCard.parse(body: ["pngBase64": pngBytes.base64EncodedString()]))
+        XCTAssertNil(YearSummaryShareCard.parse(body: "garbage"))
+        XCTAssertNil(YearSummaryShareCard.parse(body: [1, 2, 3]))
+        XCTAssertNil(YearSummaryShareCard.parse(body: NSNumber(value: 1)))
     }
 
     // MARK: 资源定位

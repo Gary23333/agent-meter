@@ -16,6 +16,12 @@ enum YearSummaryRules {
     }
 
     static func exportFilename(year: Int = year) -> String { "AgentMeter-\(year)年终总结.html" }
+    static func shareCardFilename(year: Int = year) -> String { "AgentMeter-\(year)年度分享卡.png" }
+    static func shareCardSaveTitle(year: Int = year) -> String { "保存 \(year) 年度分享卡" }
+
+    /// 页内入口卡片的文案。
+    static var entrySubtitle: String { "全年用量 · 费用 · 奖章卡牌" }
+    static var entryAction: String { "查看年度报告" }
 }
 
 enum YearSummaryError: LocalizedError, Equatable {
