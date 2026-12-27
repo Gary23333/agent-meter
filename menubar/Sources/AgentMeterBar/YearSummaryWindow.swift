@@ -17,10 +17,15 @@ enum YearSummaryWindow {
     static func show() {
         guard YearSummaryRules.isAvailable() else { return }
         if window == nil {
-            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1080, height: 840),
-                             styleMask: [.titled, .closable, .resizable, .miniaturizable],
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 880),
+                             styleMask: [.titled, .closable, .resizable, .miniaturizable, .fullSizeContentView],
                              backing: .buffered, defer: false)
             w.title = YearSummaryRules.title
+            w.titleVisibility = .hidden
+            w.titlebarAppearsTransparent = true
+            w.appearance = NSAppearance(named: .darkAqua)
+            w.backgroundColor = NSColor(srgbRed: 0.027, green: 0.039, blue: 0.09, alpha: 1)
+            w.isMovableByWindowBackground = true
             w.isReleasedWhenClosed = false
             w.delegate = delegate
             w.contentViewController = NSHostingController(rootView: YearSummaryView().environment(UsageStore.shared))
@@ -28,6 +33,7 @@ enum YearSummaryWindow {
             w.center()
             window = w
         }
+        window?.appearance = NSAppearance(named: .darkAqua)
         StatusBarController.shared.closePanel()
         guard let window else { return }
         window.makeKeyAndOrderFront(nil)

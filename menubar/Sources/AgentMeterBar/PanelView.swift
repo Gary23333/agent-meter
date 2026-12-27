@@ -1,13 +1,14 @@
 import SwiftUI
 
 enum Tab: String, CaseIterable, Identifiable {
-    case accounts, apps, processes, forecast, usage, pet, collection
+    case accounts, apps, processes, forecast, usage, credits, pet, collection
     var id: String { rawValue }
     var label: String {
         switch self {
         case .accounts: return "账户额度"
         case .forecast: return "重置预测"
         case .usage:       return "消耗"
+        case .credits:     return "积分对应"
         case .apps:        return "应用"
         case .processes:   return "进程"
         case .pet:         return "桌宠"
@@ -266,6 +267,7 @@ struct PanelView: View {
                                    syncHistoryLoaded: store.syncHistory != nil)
             case .apps: ActivityView(snapshot: snapshot)
             case .processes: ProcessesView(snapshot: snapshot, now: store.now)
+            case .credits: CreditTokensView()
             case .pet: PetTabView()
             case .collection: CollectionView(snapshot: snapshot, now: store.now)
             }
@@ -282,9 +284,20 @@ struct PanelView: View {
         }
     }
 
+    /// 积分对应来自本地账单日志分析，快照还没加载完成时也可以独立查看。
+    @ViewBuilder private var creditTokensContent: some View {
+        if Self.expandForPreview {
+            CreditTokensView().padding(14)
+        } else {
+            ScrollView { CreditTokensView().padding(14) }.scrollIndicators(.never).frame(height: 480)
+        }
+    }
+
     @ViewBuilder private var content: some View {
         if selectedTab == .pet {
             petContent
+        } else if selectedTab == .credits {
+            creditTokensContent
         } else if let snapshot = store.displaySnapshot {
             if Self.expandForPreview {
                 tabContent(snapshot)

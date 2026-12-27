@@ -312,6 +312,7 @@ enum PreviewRenderer {
         }
         let store = UsageStore.shared
         store.preview(Snapshot(json))
+        store.creditTokens = CreditTokensPreview.demoJSON
         previewActivity()
         previewProcesses()
         previewFeeds(store)
@@ -325,6 +326,8 @@ enum PreviewRenderer {
         }
         let store = UsageStore.shared
         store.preview(Snapshot(json))
+        store.creditTokens = CreditTokensPreview.demoJSON
+        CreditTokensView.previewInitialExpanded = ["hy4std"]
         PanelView.expandForPreview = true
         previewActivity()
         previewProcesses()

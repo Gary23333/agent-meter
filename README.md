@@ -1,7 +1,7 @@
 <!-- WORKSPACE-STATUS-START -->
 ## 当前入口与目录约定
 
-当前发布版本为 0.15.1（更新源 update.joycine.xyz）。GitHub Releases 最新为 0.14.0（本轮只更新 Sparkle 源）。Windows Alpha 已合入高 DPI 布局和 CI 隔离修复，本轮未重新构建 Windows 安装包。
+当前发布版本为 0.17.0（更新源 update.joycine.xyz）。GitHub Releases 最新为 0.14.0（本轮只更新 Sparkle 源）。Windows Alpha 已合入高 DPI 布局和 CI 隔离修复，本轮未重新构建 Windows 安装包。
 
 - 目录导览：[STRUCTURE.md](STRUCTURE.md)；AI 接手先读 [AGENTS.md](AGENTS.md)，共享知识入口在 [docs/agent-knowledge/README.md](docs/agent-knowledge/README.md)。
 - [版本记录](CHANGELOG.md) · [macOS 发布与构建](release/README.md) · [Windows Alpha](windows/QUICK_START.md)。
@@ -26,7 +26,7 @@ python3 -m agent_meter verify        # 本机账本独立重算对账
 <p align="center">
   <img src="https://img.shields.io/badge/macOS-14%2B-black?logo=apple" alt="macOS 14+" />
   <img src="https://img.shields.io/badge/Windows-x64%20Alpha-0078D4?logo=windows" alt="Windows x64 Alpha" />
-  <img src="https://img.shields.io/badge/Source-v0.15.1-blue" alt="Version v0.15.1" />
+  <img src="https://img.shields.io/badge/Source-v0.17.0-blue" alt="Version v0.17.0" />
   <img src="https://img.shields.io/badge/Security-Read--only%20by%20default-red" alt="Read-only by default" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-green" alt="License: MIT" /></a>
 </p>

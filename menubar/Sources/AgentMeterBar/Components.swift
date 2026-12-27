@@ -491,7 +491,7 @@ struct PillTabs<T: Hashable & Identifiable>: View {
                         .foregroundStyle(foreground(selected))
                         .lineLimit(1)
                         .fixedSize(horizontal: fitsLabels, vertical: false)
-                        .padding(.horizontal, fitsLabels ? 6 : 0)
+                        .padding(.horizontal, fitsLabels ? 5 : 0)
                         .frame(maxWidth: theme == .minimal && !fitsLabels ? nil : .infinity)
                         .padding(.vertical, small ? 5 : 6)
                         .background { if selected { highlight } }

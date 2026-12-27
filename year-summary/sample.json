@@ -26,7 +26,7 @@
     "active_days": 327,
     "days_in_year": 365,
     "app_count": 12,
-    "model_count": 20,
+    "model_count": 16,
     "device_count": 3
   },
   "daily": [
@@ -2536,84 +2536,96 @@
       "tokens": 5937569646,
       "requests": 87715,
       "cost_cny": 2292.65,
-      "active_days": 29
+      "active_days": 29,
+      "images": 35
     },
     {
       "month": "2026-02",
       "tokens": 4177386267,
       "requests": 59972,
       "cost_cny": 1563.0,
-      "active_days": 24
+      "active_days": 24,
+      "images": 6
     },
     {
       "month": "2026-03",
       "tokens": 9029898623,
       "requests": 135577,
       "cost_cny": 3319.49,
-      "active_days": 30
+      "active_days": 30,
+      "images": 21
     },
     {
       "month": "2026-04",
       "tokens": 7784359089,
       "requests": 113788,
       "cost_cny": 3062.25,
-      "active_days": 26
+      "active_days": 26,
+      "images": 17
     },
     {
       "month": "2026-05",
       "tokens": 11193457955,
       "requests": 155978,
       "cost_cny": 4104.72,
-      "active_days": 28
+      "active_days": 28,
+      "images": 44
     },
     {
       "month": "2026-06",
       "tokens": 9857292975,
       "requests": 144797,
       "cost_cny": 3762.8,
-      "active_days": 28
+      "active_days": 28,
+      "images": 29
     },
     {
       "month": "2026-07",
       "tokens": 8750614121,
       "requests": 127469,
       "cost_cny": 3271.09,
-      "active_days": 28
+      "active_days": 28,
+      "images": 35
     },
     {
       "month": "2026-08",
       "tokens": 9379534735,
       "requests": 140221,
       "cost_cny": 3395.61,
-      "active_days": 29
+      "active_days": 29,
+      "images": 27
     },
     {
       "month": "2026-09",
       "tokens": 11373930782,
       "requests": 162901,
       "cost_cny": 4370.33,
-      "active_days": 30
+      "active_days": 30,
+      "images": 26
     },
     {
       "month": "2026-10",
       "tokens": 11568778931,
       "requests": 165897,
       "cost_cny": 4269.41,
-      "active_days": 26
+      "active_days": 26,
+      "images": 17
     },
     {
       "month": "2026-11",
       "tokens": 14322499389,
       "requests": 207206,
       "cost_cny": 5831.51,
-      "active_days": 29
+      "active_days": 29,
+      "images": 46
     },
     {
       "month": "2026-12",
       "tokens": 9125668303,
       "requests": 133543,
       "cost_cny": 3480.73,
-      "active_days": 20
+      "active_days": 20,
+      "images": 39
     }
   ],
   "by_app": [
@@ -2622,84 +2634,96 @@
       "tokens": 46687911189,
       "requests": 813465,
       "cost_cny": 24217.05,
-      "share": 0.415
+      "share": 0.415,
+      "unpriced_tokens": 0
     },
     {
       "app": "codex",
       "tokens": 29812762566,
       "requests": 455540,
       "cost_cny": 9365.46,
-      "share": 0.265
+      "share": 0.265,
+      "unpriced_tokens": 0
     },
     {
       "app": "kimi",
       "tokens": 10575093137,
       "requests": 113885,
       "cost_cny": 2124.59,
-      "share": 0.094
+      "share": 0.094,
+      "unpriced_tokens": 0
     },
     {
       "app": "trae_cn",
       "tokens": 6975061430,
       "requests": 73212,
       "cost_cny": 1834.46,
-      "share": 0.062
+      "share": 0.062,
+      "unpriced_tokens": 0
     },
     {
       "app": "qoder",
       "tokens": 4837542605,
       "requests": 52062,
       "cost_cny": 1413.65,
-      "share": 0.043
+      "share": 0.043,
+      "unpriced_tokens": 0
     },
     {
       "app": "minimax_code",
       "tokens": 4050035669,
       "requests": 45554,
       "cost_cny": 917.23,
-      "share": 0.036
+      "share": 0.036,
+      "unpriced_tokens": 0
     },
     {
       "app": "workbuddy",
       "tokens": 2475021798,
       "requests": 22777,
       "cost_cny": 678.06,
-      "share": 0.022
+      "share": 0.022,
+      "unpriced_tokens": 0
     },
     {
       "app": "antigravity",
       "tokens": 1912516844,
       "requests": 19523,
       "cost_cny": 628.75,
-      "share": 0.017
+      "share": 0.017,
+      "unpriced_tokens": 0
     },
     {
       "app": "dreamina",
       "tokens": 1462512881,
       "requests": 9762,
       "cost_cny": 587.65,
-      "share": 0.013
+      "share": 0.013,
+      "unpriced_tokens": 0
     },
     {
       "app": "zcode",
       "tokens": 1350011890,
       "requests": 11388,
       "cost_cny": 335.33,
-      "share": 0.012
+      "share": 0.012,
+      "unpriced_tokens": 0
     },
     {
       "app": "deepseek_api",
       "tokens": 1237510899,
       "requests": 8135,
       "cost_cny": 189.86,
-      "share": 0.011
+      "share": 0.011,
+      "unpriced_tokens": 0
     },
     {
       "app": "opencode",
       "tokens": 1125009908,
       "requests": 9761,
       "cost_cny": 431.5,
-      "share": 0.01
+      "share": 0.01,
+      "unpriced_tokens": 0
     }
   ],
   "by_model": [
@@ -2709,7 +2733,8 @@
       "tokens": 21968333253,
       "requests": 319283,
       "cost_cny": 17043.99,
-      "share": 0.1953
+      "share": 0.1953,
+      "unpriced_tokens": 0
     },
     {
       "model": "claude-sonnet-4-6",
@@ -2717,7 +2742,8 @@
       "tokens": 19077763088,
       "requests": 277272,
       "cost_cny": 7590.44,
-      "share": 0.1696
+      "share": 0.1696,
+      "unpriced_tokens": 0
     },
     {
       "model": "gpt-5.3-codex",
@@ -2725,7 +2751,8 @@
       "tokens": 17343420989,
       "requests": 252065,
       "cost_cny": 6072.35,
-      "share": 0.1542
+      "share": 0.1542,
+      "unpriced_tokens": 0
     },
     {
       "model": "gpt-5.2",
@@ -2733,7 +2760,8 @@
       "tokens": 8093596461,
       "requests": 117631,
       "cost_cny": 1996.52,
-      "share": 0.0719
+      "share": 0.0719,
+      "unpriced_tokens": 0
     },
     {
       "model": "kimi-k3",
@@ -2741,7 +2769,8 @@
       "tokens": 7168614009,
       "requests": 104187,
       "cost_cny": 1568.69,
-      "share": 0.0637
+      "share": 0.0637,
+      "unpriced_tokens": 0
     },
     {
       "model": "claude-haiku-4-5",
@@ -2749,7 +2778,8 @@
       "tokens": 6937368396,
       "requests": 100826,
       "cost_cny": 828.05,
-      "share": 0.0617
+      "share": 0.0617,
+      "unpriced_tokens": 0
     },
     {
       "model": "trae-solo-2",
@@ -2757,7 +2787,8 @@
       "tokens": 6012385943,
       "requests": 87383,
       "cost_cny": 1722.34,
-      "share": 0.0534
+      "share": 0.0534,
+      "unpriced_tokens": 0
     },
     {
       "model": "gpt-5.3-mini",
@@ -2765,7 +2796,8 @@
       "tokens": 5203026297,
       "requests": 75620,
       "cost_cny": 455.43,
-      "share": 0.0462
+      "share": 0.0462,
+      "unpriced_tokens": 0
     },
     {
       "model": "qoder-pro",
@@ -2773,7 +2805,8 @@
       "tokens": 4624912264,
       "requests": 67217,
       "cost_cny": 1472.09,
-      "share": 0.0411
+      "share": 0.0411,
+      "unpriced_tokens": 0
     },
     {
       "model": "MiniMax-M3",
@@ -2781,7 +2814,8 @@
       "tokens": 4046798231,
       "requests": 58815,
       "cost_cny": 998.26,
-      "share": 0.036
+      "share": 0.036,
+      "unpriced_tokens": 0
     },
     {
       "model": "kimi-k2.5",
@@ -2789,7 +2823,8 @@
       "tokens": 3699929811,
       "requests": 53774,
       "cost_cny": 441.63,
-      "share": 0.0329
+      "share": 0.0329,
+      "unpriced_tokens": 0
     },
     {
       "model": "workbuddy-pro",
@@ -2797,7 +2832,8 @@
       "tokens": 2543701745,
       "requests": 36970,
       "cost_cny": 759.04,
-      "share": 0.0226
+      "share": 0.0226,
+      "unpriced_tokens": 0
     },
     {
       "model": "antigravity-agent",
@@ -2805,7 +2841,8 @@
       "tokens": 1965587712,
       "requests": 28567,
       "cost_cny": 703.84,
-      "share": 0.0175
+      "share": 0.0175,
+      "unpriced_tokens": 0
     },
     {
       "model": "zcode-air",
@@ -2813,7 +2850,8 @@
       "tokens": 1387473679,
       "requests": 20165,
       "cost_cny": 375.38,
-      "share": 0.0123
+      "share": 0.0123,
+      "unpriced_tokens": 0
     },
     {
       "model": "deepseek-v4",
@@ -2821,7 +2859,8 @@
       "tokens": 1271850872,
       "requests": 18485,
       "cost_cny": 212.53,
-      "share": 0.0113
+      "share": 0.0113,
+      "unpriced_tokens": 0
     },
     {
       "model": "glm-5",
@@ -2829,7 +2868,8 @@
       "tokens": 1156228066,
       "requests": 16804,
       "cost_cny": 483.01,
-      "share": 0.0103
+      "share": 0.0103,
+      "unpriced_tokens": 0
     }
   ],
   "peaks": {
@@ -2855,6 +2895,67 @@
     },
     "avg_tokens_per_active_day": 344039727.3,
     "avg_cost_per_active_day": 130.65
+  },
+  "image_stats": {
+    "count": 342,
+    "cost_cny": 1234.56,
+    "days": 90,
+    "avg_per_active_day": 1.05,
+    "best_day": {
+      "date": "2026-05-14",
+      "images": 41
+    },
+    "monthly": [
+      {
+        "month": "2026-01",
+        "images": 35
+      },
+      {
+        "month": "2026-02",
+        "images": 6
+      },
+      {
+        "month": "2026-03",
+        "images": 21
+      },
+      {
+        "month": "2026-04",
+        "images": 17
+      },
+      {
+        "month": "2026-05",
+        "images": 44
+      },
+      {
+        "month": "2026-06",
+        "images": 29
+      },
+      {
+        "month": "2026-07",
+        "images": 35
+      },
+      {
+        "month": "2026-08",
+        "images": 27
+      },
+      {
+        "month": "2026-09",
+        "images": 26
+      },
+      {
+        "month": "2026-10",
+        "images": 17
+      },
+      {
+        "month": "2026-11",
+        "images": 46
+      },
+      {
+        "month": "2026-12",
+        "images": 39
+      }
+    ],
+    "basis": "codex_image_files_local_cost_synced_counts"
   },
   "collection": {
     "medals_earned_in_year": [
@@ -3100,5 +3201,270 @@
     ],
     "has_synced_devices": true,
     "includes_restored": true
+  },
+  "by_model_name": [
+    {
+      "model": "claude-opus-4-8",
+      "tokens": 21968333253,
+      "requests": 319283,
+      "cost_cny": 17043.99,
+      "share": 0.19527235354691333,
+      "unpriced_tokens": 0,
+      "app_count": 1,
+      "apps": [
+        {
+          "app": "claude",
+          "tokens": 21968333253,
+          "share_of_model": 1.0
+        }
+      ]
+    },
+    {
+      "model": "claude-sonnet-4-6",
+      "tokens": 19077763088,
+      "requests": 277272,
+      "cost_cny": 7590.44,
+      "share": 0.16957862281588673,
+      "unpriced_tokens": 0,
+      "app_count": 1,
+      "apps": [
+        {
+          "app": "claude",
+          "tokens": 19077763088,
+          "share_of_model": 1.0
+        }
+      ]
+    },
+    {
+      "model": "gpt-5.3-codex",
+      "tokens": 17343420989,
+      "requests": 252065,
+      "cost_cny": 6072.35,
+      "share": 0.15416238437727076,
+      "unpriced_tokens": 0,
+      "app_count": 1,
+      "apps": [
+        {
+          "app": "codex",
+          "tokens": 17343420989,
+          "share_of_model": 1.0
+        }
+      ]
+    },
+    {
+      "model": "gpt-5.2",
+      "tokens": 8093596461,
+      "requests": 117631,
+      "cost_cny": 1996.52,
+      "share": 0.07194244603798566,
+      "unpriced_tokens": 0,
+      "app_count": 1,
+      "apps": [
+        {
+          "app": "codex",
+          "tokens": 8093596461,
+          "share_of_model": 1.0
+        }
+      ]
+    },
+    {
+      "model": "kimi-k3",
+      "tokens": 7168614009,
+      "requests": 104187,
+      "cost_cny": 1568.69,
+      "share": 0.06372045221116819,
+      "unpriced_tokens": 0,
+      "app_count": 1,
+      "apps": [
+        {
+          "app": "kimi",
+          "tokens": 7168614009,
+          "share_of_model": 1.0
+        }
+      ]
+    },
+    {
+      "model": "claude-haiku-4-5",
+      "tokens": 6937368396,
+      "requests": 100826,
+      "cost_cny": 828.05,
+      "share": 0.061664953754463826,
+      "unpriced_tokens": 0,
+      "app_count": 1,
+      "apps": [
+        {
+          "app": "claude",
+          "tokens": 6937368396,
+          "share_of_model": 1.0
+        }
+      ]
+    },
+    {
+      "model": "trae-solo-2",
+      "tokens": 6012385943,
+      "requests": 87383,
+      "cost_cny": 1722.34,
+      "share": 0.053442959918757554,
+      "unpriced_tokens": 0,
+      "app_count": 1,
+      "apps": [
+        {
+          "app": "trae_cn",
+          "tokens": 6012385943,
+          "share_of_model": 1.0
+        }
+      ]
+    },
+    {
+      "model": "gpt-5.3-mini",
+      "tokens": 5203026297,
+      "requests": 75620,
+      "cost_cny": 455.43,
+      "share": 0.04624871531584787,
+      "unpriced_tokens": 0,
+      "app_count": 1,
+      "apps": [
+        {
+          "app": "codex",
+          "tokens": 5203026297,
+          "share_of_model": 1.0
+        }
+      ]
+    },
+    {
+      "model": "qoder-pro",
+      "tokens": 4624912264,
+      "requests": 67217,
+      "cost_cny": 1472.09,
+      "share": 0.04110996916964255,
+      "unpriced_tokens": 0,
+      "app_count": 1,
+      "apps": [
+        {
+          "app": "qoder",
+          "tokens": 4624912264,
+          "share_of_model": 1.0
+        }
+      ]
+    },
+    {
+      "model": "MiniMax-M3",
+      "tokens": 4046798231,
+      "requests": 58815,
+      "cost_cny": 998.26,
+      "share": 0.035971223023437235,
+      "unpriced_tokens": 0,
+      "app_count": 1,
+      "apps": [
+        {
+          "app": "minimax_code",
+          "tokens": 4046798231,
+          "share_of_model": 1.0
+        }
+      ]
+    },
+    {
+      "model": "kimi-k2.5",
+      "tokens": 3699929811,
+      "requests": 53774,
+      "cost_cny": 441.63,
+      "share": 0.03288797533393628,
+      "unpriced_tokens": 0,
+      "app_count": 1,
+      "apps": [
+        {
+          "app": "kimi",
+          "tokens": 3699929811,
+          "share_of_model": 1.0
+        }
+      ]
+    },
+    {
+      "model": "workbuddy-pro",
+      "tokens": 2543701745,
+      "requests": 36970,
+      "cost_cny": 759.04,
+      "share": 0.02261048304152564,
+      "unpriced_tokens": 0,
+      "app_count": 1,
+      "apps": [
+        {
+          "app": "workbuddy",
+          "tokens": 2543701745,
+          "share_of_model": 1.0
+        }
+      ]
+    },
+    {
+      "model": "antigravity-agent",
+      "tokens": 1965587712,
+      "requests": 28567,
+      "cost_cny": 703.84,
+      "share": 0.017471736895320323,
+      "unpriced_tokens": 0,
+      "app_count": 1,
+      "apps": [
+        {
+          "app": "antigravity",
+          "tokens": 1965587712,
+          "share_of_model": 1.0
+        }
+      ]
+    },
+    {
+      "model": "zcode-air",
+      "tokens": 1387473679,
+      "requests": 20165,
+      "cost_cny": 375.38,
+      "share": 0.012332990749115003,
+      "unpriced_tokens": 0,
+      "app_count": 1,
+      "apps": [
+        {
+          "app": "zcode",
+          "tokens": 1387473679,
+          "share_of_model": 1.0
+        }
+      ]
+    },
+    {
+      "model": "deepseek-v4",
+      "tokens": 1271850872,
+      "requests": 18485,
+      "cost_cny": 212.53,
+      "share": 0.011305241516318416,
+      "unpriced_tokens": 0,
+      "app_count": 1,
+      "apps": [
+        {
+          "app": "deepseek_api",
+          "tokens": 1271850872,
+          "share_of_model": 1.0
+        }
+      ]
+    },
+    {
+      "model": "glm-5",
+      "tokens": 1156228066,
+      "requests": 16804,
+      "cost_cny": 483.01,
+      "share": 0.010277492292410638,
+      "unpriced_tokens": 0,
+      "app_count": 1,
+      "apps": [
+        {
+          "app": "opencode",
+          "tokens": 1156228066,
+          "share_of_model": 1.0
+        }
+      ]
+    }
+  ],
+  "model_ranking_summary": {
+    "total_models": 16,
+    "listed_models": 16,
+    "omitted_models": 0,
+    "omitted_tokens": 0,
+    "listed_tokens": 112500990816
   }
 }

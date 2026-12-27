@@ -747,6 +747,11 @@ final class UsageStore {
     var statusFeed: StatusFeed?
     private(set) var statusError: String?
     private(set) var isStatusLoading = false
+    /// GET /v1/credit-tokens 的原生积分 ↔ Token 投影。
+    var creditTokens: JSON?
+    private(set) var isCreditTokensLoading = false
+    private(set) var creditTokensError: String?
+    @ObservationIgnored private var creditTokensAt = Date.distantPast
     @ObservationIgnored private var projectsAt = Date.distantPast
     @ObservationIgnored private var reportAt: [String: Date] = [:]
     @ObservationIgnored private var statusAt = Date.distantPast
@@ -814,6 +819,42 @@ final class UsageStore {
             try await ensureBackend(client)
             let json = try await client.getYearSummary(year: year)
             return YearSummaryPayload(json).isEmpty ? nil : json
+        }
+    }
+
+    /// 积分对应投影：非强制刷新 20 秒内复用，后端未就绪时先等 bootstrap 并补拉一次。
+    func loadCreditTokens(force: Bool = false) async {
+        guard !isPreview, !isCreditTokensLoading else { return }
+        if !force, creditTokens != nil, Date().timeIntervalSince(creditTokensAt) < 20 { return }
+        if client == nil { await bootstrap() }
+        if bootstrapping || phase == .starting {
+            for _ in 0..<60 {
+                if !bootstrapping && phase != .starting { break }
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+        }
+        guard let client else {
+            creditTokensError = creditTokens == nil ? (errorMessage ?? BackendError.unreachable.localizedDescription) : nil
+            return
+        }
+        isCreditTokensLoading = true
+        defer { isCreditTokensLoading = false }
+        do {
+            if !(await client.healthy()) { try await ensureBackend(client) }
+            creditTokens = try await client.getCreditTokens()
+            creditTokensAt = Date()
+            creditTokensError = nil
+        } catch BackendError.unreachable {
+            do {
+                try await ensureBackend(client)
+                creditTokens = try await client.getCreditTokens()
+                creditTokensAt = Date()
+                creditTokensError = nil
+            } catch {
+                creditTokensError = error.localizedDescription
+            }
+        } catch {
+            creditTokensError = error.localizedDescription
         }
     }
 

@@ -539,6 +539,11 @@ class SnapshotService:
         self._activity=None
         self._activity_at=0
         self._activity_generation=-1
+        # Credit <-> token tab: local billing logs only, independent short cache.
+        self.credit_tokens_lock=threading.Lock()
+        self._credit_tokens=None
+        self._credit_tokens_at=0
+        self._credit_tokens_generation=-1
         # Harness process monitor: reads the process table on demand, short cache, never a collection.
         from .processes import ProcessMemory
         self.process_lock=threading.Lock()
@@ -586,6 +591,53 @@ class SnapshotService:
                 self._activity=payload
                 self._activity_at=current
                 self._activity_generation=generation
+            return copy.deepcopy(payload)
+
+    def credit_tokens(self,now=None):
+        """Native credit <-> token projection from local WorkBuddy billing logs.
+
+        Reads local session files only (never the network and never triggers a
+        snapshot collection). Respects the workbuddy source switch and
+        low-resource ledger skip list, and invalidates on config generation.
+        """
+        import copy
+        from .credit_tokens import (compute_credit_tokens, load_workbuddy_billing,
+                                    unavailable_credit_tokens)
+        from .model import SourceError
+        current=self.clock() if now is None else float(now)
+        with self.lock:
+            generation=self.generation
+            ttl=min(20,max(5,int(self._ttl())//6))
+            if self._credit_tokens is not None and generation==self._credit_tokens_generation \
+                    and 0<=current-self._credit_tokens_at<ttl:
+                return copy.deepcopy(self._credit_tokens)
+        with self.credit_tokens_lock:
+            with self.lock:
+                generation=self.generation
+                current=self.clock() if now is None else float(now)
+                if self._credit_tokens is not None and generation==self._credit_tokens_generation \
+                        and 0<=current-self._credit_tokens_at<ttl:
+                    return copy.deepcopy(self._credit_tokens)
+                config=self.config.copy()
+            prefs=config.get("preferences") or {}
+            disabled=set(config.get("disabled_sources") or [])|set(prefs.get("disabled_sources") or [])
+            skip=set(prefs.get("skip_ledgers_low_resource") or []) if prefs.get("low_resource_mode") else set()
+            if "workbuddy" in disabled:
+                payload=unavailable_credit_tokens(current,"disabled","disabled_by_source_switch")
+            elif "workbuddy" in skip:
+                payload=unavailable_credit_tokens(current,"skipped_low_resource","skipped_low_resource_mode")
+            else:
+                try:
+                    records,aux,diag=load_workbuddy_billing(config["workbuddy_projects_dir"])
+                    payload=compute_credit_tokens(records,aux,current,diagnostics=diag)
+                except SourceError as e:
+                    payload=unavailable_credit_tokens(current,"not_found",e.code)
+                except OSError:
+                    payload=unavailable_credit_tokens(current,"error","workbuddy_billing_unreadable")
+            with self.lock:
+                self._credit_tokens=payload
+                self._credit_tokens_at=current
+                self._credit_tokens_generation=generation
             return copy.deepcopy(payload)
 
     def processes(self,now=None):

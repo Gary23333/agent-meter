@@ -35,14 +35,21 @@ struct YearSummaryView: View {
         return "\(YearSummaryRules.dateRange) · 数据截至 \(throughDay)"
     }
 
+    private let spaceBg = Color(red: 0.027, green: 0.039, blue: 0.09)
+    private let inkPrimary = Color(red: 0.93, green: 0.96, blue: 1.0)
+    private let inkSecondary = Color(red: 0.70, green: 0.77, blue: 0.89)
+    private let inkTertiary = Color(red: 0.52, green: 0.60, blue: 0.74)
+
     var body: some View {
         VStack(spacing: 0) {
             header
-            ThemeDivider()
+            Rectangle().fill(Color.white.opacity(0.08)).frame(height: 1)
             bodyContent
         }
         .frame(minWidth: 880, minHeight: 660)
-        .themedRoot(store.theme)
+        .background(spaceBg)
+        .preferredColorScheme(.dark)
+        .environment(\.colorScheme, .dark)
         .overlay(alignment: .top) { toastView }
         .task { await load() }
     }
@@ -51,31 +58,75 @@ struct YearSummaryView: View {
 
     private var header: some View {
         HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(YearSummaryRules.title)
-                    .font(theme.font(16, weight: .semibold))
-                    .themeForeground(.primary)
-                Text(subtitle)
-                    .font(theme.font(11))
-                    .themeForeground(.secondary)
-                    .lineLimit(1)
+            // 左侧留出 macOS 红黄绿交通灯位置（.fullSizeContentView）
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(LinearGradient(colors: [Color(red: 0.37, green: 0.95, blue: 1.0),
+                                                      Color(red: 0.55, green: 0.42, blue: 1.0),
+                                                      Color(red: 1.0, green: 0.37, blue: 0.69)],
+                                             startPoint: .topLeading, endPoint: .bottomTrailing))
+                    Text("AM").font(.system(size: 11, weight: .heavy, design: .rounded)).foregroundStyle(Color(red: 0.03, green: 0.06, blue: 0.14))
+                }
+                .frame(width: 28, height: 28)
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 8) {
+                        Text(YearSummaryRules.title)
+                            .font(theme.font(14, weight: .semibold))
+                            .foregroundStyle(inkPrimary)
+                        Text("深空年度星图")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(Color(red: 0.45, green: 0.90, blue: 1.0))
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Capsule().fill(Color(red: 0.13, green: 0.91, blue: 1.0).opacity(0.12)))
+                    }
+                    Text(subtitle)
+                        .font(theme.font(11))
+                        .foregroundStyle(inkSecondary)
+                        .lineLimit(1)
+                }
             }
             Spacer(minLength: 12)
-            Button {
-                Task { await load() }
-            } label: {
-                Label("重新读取", systemImage: "arrow.clockwise")
+            HStack(spacing: 8) {
+                headerButton("全屏", systemImage: "arrow.up.left.and.arrow.down.right") { toggleFullScreen() }
+                    .help("切换原生全屏（⌃⌘F）")
+                    .keyboardShortcut("f", modifiers: [.command, .control])
+                headerButton("重新读取", systemImage: "arrow.clockwise", disabled: isLoading) {
+                    Task { await load() }
+                }
+                .help("重新读取年度数据并刷新页面（⌘R）")
+                .keyboardShortcut("r", modifiers: .command)
+                headerButton("导出 HTML…", systemImage: "square.and.arrow.up", disabled: !isReady) { export() }
+                    .help("把当前页面导出为可离线打开的单个 HTML 文件（⌘E）")
+                    .keyboardShortcut("e", modifiers: .command)
             }
-            .controlSize(.small)
-            .disabled(isLoading)
-            .help("重新读取年度数据并刷新页面")
-            Button("导出 HTML…") { export() }
-                .controlSize(.small)
-                .disabled(!isReady)
-                .help("把当前页面导出为可离线打开的单个 HTML 文件")
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.leading, 78)
+        .padding(.trailing, 16)
+        .padding(.top, 10)
+        .padding(.bottom, 9)
+        .background(spaceBg)
+    }
+
+    private func headerButton(_ title: String, systemImage: String, disabled: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: systemImage).font(.system(size: 10.5, weight: .semibold))
+                Text(title).font(.system(size: 11.5, weight: .medium))
+            }
+            .foregroundStyle(disabled ? inkTertiary : inkPrimary)
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.white.opacity(disabled ? 0.04 : 0.09)))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5))
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+    }
+
+    private func toggleFullScreen() {
+        let target = NSApp.windows.first { $0.title == YearSummaryRules.title && $0.isVisible } ?? NSApp.keyWindow
+        target?.toggleFullScreen(nil)
     }
 
     @ViewBuilder private var toastView: some View {
@@ -98,41 +149,39 @@ struct YearSummaryView: View {
         switch content {
         case .loading:
             statusPane {
-                ProgressView()
+                ProgressView().controlSize(.regular)
                 Text("正在读取 \(YearSummaryRules.year) 年度数据…")
                     .font(theme.font(12))
-                    .themeForeground(.secondary)
+                    .foregroundStyle(inkSecondary)
             }
         case .empty:
             statusPane {
                 Image(systemName: "calendar.badge.clock")
                     .font(.system(size: 28))
-                    .themeForeground(.tertiary)
+                    .foregroundStyle(inkTertiary)
                 Text("\(YearSummaryRules.year) 年还没有可总结的用量")
                     .font(theme.font(13, weight: .semibold))
-                    .themeForeground(.primary)
+                    .foregroundStyle(inkPrimary)
                 Text("等有使用记录后，点「重新读取」再看。")
                     .font(theme.font(11))
-                    .themeForeground(.secondary)
-                Button("重新读取") { Task { await load() } }
-                    .controlSize(.small)
+                    .foregroundStyle(inkSecondary)
+                headerButton("重新读取", systemImage: "arrow.clockwise") { Task { await load() } }
             }
         case .failed(let message):
             statusPane {
                 Image(systemName: "exclamationmark.triangle")
                     .font(.system(size: 26))
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(Color.orange)
                 Text("暂时无法读取年终总结")
                     .font(theme.font(13, weight: .semibold))
-                    .themeForeground(.primary)
+                    .foregroundStyle(inkPrimary)
                 Text(message)
                     .font(theme.font(11))
-                    .themeForeground(.secondary)
+                    .foregroundStyle(inkSecondary)
                     .multilineTextAlignment(.center)
                     .textSelection(.enabled)
                     .frame(maxWidth: 520)
-                Button("重试") { Task { await load() } }
-                    .controlSize(.small)
+                headerButton("重试", systemImage: "arrow.clockwise") { Task { await load() } }
             }
         case .ready(let html):
             YearSummaryWebView(html: html) { result in
@@ -239,6 +288,7 @@ private struct YearSummaryWebView: NSViewRepresentable {
         config.userContentController.add(context.coordinator, name: YearSummaryShareCard.handlerName)
         let view = WKWebView(frame: .zero, configuration: config)
         view.allowsBackForwardNavigationGestures = false
+        view.underPageBackgroundColor = NSColor(srgbRed: 0.02, green: 0.024, blue: 0.059, alpha: 1)
         return view
     }
 

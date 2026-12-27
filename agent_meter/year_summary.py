@@ -16,11 +16,12 @@ safely and fall back to the snapshot when the drop log is missing.
 """
 import math
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from . import collection as collection_mod
 from .applications import app_id
+from .exchange_rates import rate_from
 from .export_data import _DATA_STATUSES, _usage_daily
 from .model import DISPLAY_ZONE, timestamp
 from .sync_store import reward_history
@@ -28,6 +29,7 @@ from .sync_usage import _remote_day_rows, remote_token_rows
 from .usage_archive import restored_sections
 
 YEAR_BASIS = "daily_rollup_base_price_no_peak_split"
+IMAGE_BASIS = "codex_image_files_local_cost_synced_counts"
 _TOKEN_FIELDS = ("fresh_input", "output", "reasoning", "cache_read", "cache_write", "unclassified")
 _DEFAULT_YEAR = 2026
 
@@ -153,6 +155,44 @@ def _image_days(snapshot, runtime_dir, store, restored, year):
             if value > 0:
                 days[raw["date"]] = days.get(raw["date"], 0) + value
     return days
+
+
+def _cost_decimal(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float, str, Decimal)):
+        return Decimal(0)
+    try:
+        result = Decimal(str(value))
+    except (InvalidOperation, TypeError, ValueError):
+        return Decimal(0)
+    return result if result.is_finite() else Decimal(0)
+
+
+def _local_image_cost_cny(snapshot, year):
+    """Local estimated image cost in CNY, or None when no local images are priced."""
+    # Only local image_generation buckets carry cost estimates (official output-token
+    # price, excluding reference-image inputs). Restored and synced image rows carry
+    # counts only and are never cost-estimated here a second time.
+    total = Decimal(0)
+    found = False
+    sources = snapshot.get("sources") if isinstance(snapshot, dict) else None
+    for src in sources if isinstance(sources, list) else []:
+        if not isinstance(src, dict):
+            continue
+        metrics = src.get("metrics")
+        entry = metrics.get("image_generation") if isinstance(metrics, dict) else None
+        if not isinstance(entry, dict) or entry.get("status") not in _DATA_STATUSES:
+            continue
+        value = entry.get("value")
+        if not isinstance(value, dict) or not isinstance(value.get("daily_buckets"), list):
+            continue
+        factor = rate_from(snapshot) if value.get("currency") == "USD" else Decimal(1)
+        for bucket in value["daily_buckets"]:
+            if not isinstance(bucket, dict) or not _in_year(bucket.get("date"), year):
+                continue
+            if _num(bucket.get("images")) > 0:
+                found = True
+            total += _cost_decimal(bucket.get("estimated_cost")) * factor
+    return round(float(total), 2) if found else None
 
 
 def _sources_without_daily_detail(snapshot):
@@ -347,6 +387,7 @@ def compute_year_summary(snapshot, table, runtime_dir, store, now, year=_DEFAULT
     cost_is_lower_bound = False
     by_app = {}
     by_model = {}
+    by_model_name = {}
     day_tokens = {}
     day_cost = {}
     day_requests = {}
@@ -359,12 +400,17 @@ def compute_year_summary(snapshot, table, runtime_dir, store, now, year=_DEFAULT
         for key in _TOKEN_FIELDS:
             totals_fields[key] += row[key]
         app, model = row["app"], row["model"]
-        app_entry = by_app.setdefault(app, {"tokens": 0, "requests": 0, "cost": Decimal(0)})
+        app_entry = by_app.setdefault(app, {"tokens": 0, "requests": 0, "cost": Decimal(0), "unpriced_tokens": 0})
         app_entry["tokens"] += tokens
         app_entry["requests"] += requests
-        model_entry = by_model.setdefault((app, model), {"tokens": 0, "requests": 0, "cost": Decimal(0)})
+        model_entry = by_model.setdefault((app, model), {"tokens": 0, "requests": 0, "cost": Decimal(0), "unpriced_tokens": 0})
         model_entry["tokens"] += tokens
         model_entry["requests"] += requests
+        nm_entry = by_model_name.setdefault(model, {"tokens": 0, "requests": 0, "cost": Decimal(0),
+                                                    "unpriced_tokens": 0, "apps": {}})
+        nm_entry["tokens"] += tokens
+        nm_entry["requests"] += requests
+        nm_entry["apps"][app] = nm_entry["apps"].get(app, 0) + tokens
         pattern = table.match(model) if table is not None else None
         if pattern is not None:
             amount = table.cost_for(row, pattern) * factor
@@ -373,6 +419,9 @@ def compute_year_summary(snapshot, table, runtime_dir, store, now, year=_DEFAULT
             if tokens > 0:
                 unpriced.add(model)
                 cost_is_lower_bound = True
+                app_entry["unpriced_tokens"] += tokens
+                model_entry["unpriced_tokens"] += tokens
+                nm_entry["unpriced_tokens"] += tokens
         total_cost += amount
         app_entry["cost"] += amount
         model_entry["cost"] += amount
@@ -395,7 +444,8 @@ def compute_year_summary(snapshot, table, runtime_dir, store, now, year=_DEFAULT
         daily.append({"date": day, "tokens": tokens, "requests": requests,
                       "cost_cny": round(float(cost), 2), "images": _int(images)})
 
-    monthly_totals = {f"{year:04d}-{month:02d}": {"tokens": 0, "requests": 0, "cost": Decimal(0), "active": set()}
+    monthly_totals = {f"{year:04d}-{month:02d}": {"tokens": 0, "requests": 0, "cost": Decimal(0),
+                                                  "images": 0, "active": set()}
                       for month in range(1, 13)}
     for day in active_dates:
         bucket = monthly_totals.get(day[:7])
@@ -407,20 +457,50 @@ def compute_year_summary(snapshot, table, runtime_dir, store, now, year=_DEFAULT
             bucket["tokens"] += _int(day_tokens[day])
             bucket["requests"] += _int(day_requests.get(day, 0))
             bucket["cost"] += day_cost.get(day, Decimal(0))
+    for day, count in images_by_day.items():
+        bucket = monthly_totals.get(day[:7])
+        if bucket is not None:
+            bucket["images"] += count
     monthly = [{"month": month, "tokens": _int(b["tokens"]), "requests": _int(b["requests"]),
-                "cost_cny": round(float(b["cost"]), 2), "active_days": len(b["active"])}
+                "cost_cny": round(float(b["cost"]), 2), "images": _int(b["images"]),
+                "active_days": len(b["active"])}
                for month, b in monthly_totals.items()]
 
     def share(value, whole):
         return round(value / whole, 4) if whole else 0.0
 
     apps = [{"app": app, "tokens": _int(e["tokens"]), "requests": _int(e["requests"]),
-             "cost_cny": round(float(e["cost"]), 2), "share": share(e["tokens"], total_tokens)}
+             "cost_cny": round(float(e["cost"]), 2), "share": share(e["tokens"], total_tokens),
+             "unpriced_tokens": _int(e["unpriced_tokens"])}
             for app, e in sorted(by_app.items(), key=lambda item: (-item[1]["tokens"], item[0]))]
     models = [{"model": model, "app": app, "tokens": _int(e["tokens"]), "requests": _int(e["requests"]),
-               "cost_cny": round(float(e["cost"]), 2), "share": share(e["tokens"], total_tokens)}
+               "cost_cny": round(float(e["cost"]), 2), "share": share(e["tokens"], total_tokens),
+               "unpriced_tokens": _int(e["unpriced_tokens"])}
               for (app, model), e in sorted(by_model.items(),
                                             key=lambda item: (-item[1]["tokens"], item[0][0], item[0][1]))][:15]
+    # Cross-app model leaderboard (not capped to 15): the same model used in two
+    # apps is one model, and >15 distinct models must not disappear from totals.
+    MODEL_NAME_CAP = 200
+    ranked_models = sorted(by_model_name.items(), key=lambda kv: (-kv[1]["tokens"], kv[0]))
+    listed_models = ranked_models[:MODEL_NAME_CAP]
+    omitted_models = ranked_models[MODEL_NAME_CAP:]
+    models_by_name = []
+    for model, e in listed_models:
+        top_apps = sorted(e["apps"].items(), key=lambda kv: (-kv[1], kv[0]))[:3]
+        models_by_name.append({
+            "model": model, "tokens": _int(e["tokens"]), "requests": _int(e["requests"]),
+            "cost_cny": round(float(e["cost"]), 2), "share": share(e["tokens"], total_tokens),
+            "unpriced_tokens": _int(e["unpriced_tokens"]), "app_count": len(e["apps"]),
+            "apps": [{"app": app_id_str, "tokens": _int(t), "share_of_model": share(t, e["tokens"])}
+                     for app_id_str, t in top_apps],
+        })
+    model_ranking_summary = {
+        "total_models": len(ranked_models),
+        "listed_models": len(models_by_name),
+        "omitted_models": len(omitted_models),
+        "omitted_tokens": _int(sum(e["tokens"] for _m, e in omitted_models)),
+        "listed_tokens": _int(sum(e["tokens"] for _m, e in listed_models)),
+    }
 
     best_day = best_cost_day = best_month = longest_streak = None
     if daily:
@@ -446,6 +526,18 @@ def compute_year_summary(snapshot, table, runtime_dir, store, now, year=_DEFAULT
         longest_streak = best
     active_days = len(active_dates)
     cost_total = round(float(total_cost), 2)
+    image_count = _int(sum(images_by_day.values()))
+    image_best = min(images_by_day.items(), key=lambda item: (-item[1], item[0])) \
+        if images_by_day else None
+    image_stats = {
+        "count": image_count,
+        "cost_cny": _local_image_cost_cny(snapshot, year),
+        "days": sum(1 for count in images_by_day.values() if count > 0),
+        "avg_per_active_day": round(image_count / active_days, 2) if active_days else 0.0,
+        "best_day": {"date": image_best[0], "images": _int(image_best[1])} if image_best else None,
+        "monthly": [{"month": entry["month"], "images": entry["images"]} for entry in monthly],
+        "basis": IMAGE_BASIS,
+    }
     cache_denominator = totals_fields["fresh_input"] + totals_fields["cache_read"] + totals_fields["cache_write"]
 
     now_local = datetime.fromtimestamp(now, zone)
@@ -472,7 +564,7 @@ def compute_year_summary(snapshot, table, runtime_dir, store, now, year=_DEFAULT
             "cache_hit_rate": (totals_fields["cache_read"] / cache_denominator) if cache_denominator else None,
             "cost_cny": cost_total,
             "cost_is_lower_bound": cost_is_lower_bound,
-            "images": _int(sum(images_by_day.values())),
+            "images": image_count,
             "active_days": active_days,
             "days_in_year": (date(year + 1, 1, 1) - date(year, 1, 1)).days,
             "app_count": len(by_app),
@@ -483,6 +575,8 @@ def compute_year_summary(snapshot, table, runtime_dir, store, now, year=_DEFAULT
         "monthly": monthly,
         "by_app": apps,
         "by_model": models,
+        "by_model_name": models_by_name,
+        "model_ranking_summary": model_ranking_summary,
         "peaks": {
             "best_day": best_day,
             "best_cost_day": best_cost_day,
@@ -491,6 +585,7 @@ def compute_year_summary(snapshot, table, runtime_dir, store, now, year=_DEFAULT
             "avg_tokens_per_active_day": round(total_tokens / active_days, 2) if active_days else 0.0,
             "avg_cost_per_active_day": round(float(total_cost) / active_days, 2) if active_days else 0.0,
         },
+        "image_stats": image_stats,
         "collection": _collection_summary(snapshot, runtime_dir, store, year, zone),
         "notes": {
             "sources_without_daily_detail": _sources_without_daily_detail(snapshot),

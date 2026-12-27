@@ -46,6 +46,11 @@ def tokens_source(sid, rows=None, buckets=None, periods=True):
     return {"id": sid, "metrics": {"tokens": {"status": "available", "value": value}}}
 
 
+def image_source(buckets, status="available", currency="USD"):
+    return {"id": "codex_images", "metrics": {"image_generation": {
+        "status": status, "value": {"currency": currency, "daily_buckets": buckets}}}}
+
+
 def summary(snapshot, table=None, runtime=None, store=None, now=NOW, year=2026):
     return compute_year_summary(snapshot, table, runtime, store or {"devices": {}}, now, year=year)
 
@@ -185,6 +190,152 @@ class LocalSourceTests(unittest.TestCase):
         self.assertEqual(out["totals"]["images"], 6)
         self.assertEqual({d["date"]: d["images"] for d in out["daily"]},
                          {"2026-04-01": 3, "2026-04-02": 2, "2026-04-03": 1})
+
+
+class ImageStatsTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.table = load_prices(self.tmp.name, "CNY")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_monthly_images_and_image_stats_cover_image_only_days_and_ties(self):
+        local_buckets = [
+            {"date": "2026-01-10", "images": 2, "estimated_cost": "0.10"},
+            {"date": "2026-01-12", "images": 5, "estimated_cost": "0.20"},
+            {"date": "2026-02-14", "images": 5, "estimated_cost": "0.30"},
+            {"date": "2025-12-31", "images": 50, "estimated_cost": "9.99"},
+        ]
+        snapshot = {
+            "exchange_rate": {"usd_cny": "7.2"},
+            "sources": [
+                tokens_source("codex", [row("2026-01-10", "gpt-5.3-codex", 100),
+                                        row("2026-03-05", "gpt-5.3-codex", 200)]),
+                image_source(local_buckets, currency="CNY"),
+            ],
+        }
+        merge_payload(self.tmp.name, {"images": [
+            {"date": "2026-02-15", "app": "codex", "images": 1}]}, own=True)
+        peer = "d" * 32
+        set_local_device(self.tmp.name, "local-device")
+        replace_device(self.tmp.name, {"device": peer, "images": [
+            {"date": "2026-05-20", "app": "codex", "images": 4},
+            {"date": "2025-05-20", "app": "codex", "images": 40},
+        ]}, local_device="local-device")
+        out = summary(snapshot, self.table, self.tmp.name, load_store(self.tmp.name))
+
+        self.assertEqual(out["totals"]["images"], 17)
+        self.assertEqual(out["totals"]["tokens"], 300)
+        self.assertEqual(len(out["monthly"]), 12)
+        expected_monthly = {f"2026-{month:02d}": 0 for month in range(1, 13)}
+        expected_monthly.update({"2026-01": 7, "2026-02": 6, "2026-05": 4})
+        self.assertEqual({m["month"]: m["images"] for m in out["monthly"]}, expected_monthly)
+        self.assertTrue(all(isinstance(m["images"], int) for m in out["monthly"]))
+        self.assertEqual(out["monthly"][0]["tokens"], 100)
+        self.assertEqual(out["monthly"][1]["tokens"], 0)
+
+        stats = out["image_stats"]
+        self.assertEqual(stats["count"], 17)
+        self.assertEqual(stats["cost_cny"], 0.6)
+        self.assertEqual(stats["days"], 5)
+        self.assertEqual(out["totals"]["active_days"], 6)
+        self.assertEqual(stats["avg_per_active_day"], round(17 / 6, 2))
+        self.assertEqual(stats["best_day"], {"date": "2026-01-12", "images": 5})
+        self.assertEqual(stats["monthly"], [{"month": m["month"], "images": m["images"]}
+                                            for m in out["monthly"]])
+        self.assertEqual(stats["basis"], "codex_image_files_local_cost_synced_counts")
+
+    def test_image_cost_usd_rate_cny_and_year_filter(self):
+        usd_snapshot = {
+            "exchange_rate": {"usd_cny": "7.2"},
+            "sources": [image_source([
+                {"date": "2026-03-01", "images": 2, "estimated_cost": "0.50"},
+                {"date": "2026-12-31", "images": 1, "estimated_cost": "0.125"},
+                {"date": "2025-12-31", "images": 9, "estimated_cost": "100"},
+                {"date": "2027-01-01", "images": 9, "estimated_cost": "100"},
+            ], currency="USD")],
+        }
+        out = summary(usd_snapshot, self.table, self.tmp.name)
+        self.assertEqual(out["image_stats"]["cost_cny"], 4.5)
+        self.assertEqual(out["image_stats"]["count"], 3)
+        self.assertEqual(out["totals"]["images"], 3)
+
+        # Without a snapshot quote, USD falls back to the shared FX fallback rate.
+        usd_snapshot.pop("exchange_rate")
+        out_fallback = summary(usd_snapshot, self.table, self.tmp.name)
+        self.assertEqual(out_fallback["image_stats"]["cost_cny"],
+                         round(float(Decimal("0.625") * Decimal("7.25")), 2))
+
+        for status in ("available", "partial", "stale"):
+            with self.subTest(status=status):
+                cny = {"sources": [image_source([
+                    {"date": "2026-05-01", "images": 1, "estimated_cost": "3.456"},
+                    {"date": "2026-05-02", "images": 2, "estimated_cost": "1.234"},
+                    {"date": "2025-05-01", "images": 9, "estimated_cost": "99"},
+                ], status=status, currency="CNY")]}
+                out_cny = summary(cny, self.table, self.tmp.name)
+                self.assertEqual(out_cny["image_stats"]["cost_cny"], 4.69)
+
+    def test_image_cost_none_when_unpriced_while_counts_still_aggregate(self):
+        merge_payload(self.tmp.name, {"images": [
+            {"date": "2026-06-01", "app": "codex", "images": 2}]}, own=True)
+        peer = "e" * 32
+        set_local_device(self.tmp.name, "local-device")
+        replace_device(self.tmp.name, {"device": peer, "images": [
+            {"date": "2026-06-02", "app": "codex", "images": 3}]}, local_device="local-device")
+        store = load_store(self.tmp.name)
+
+        no_local = summary({"sources": []}, self.table, self.tmp.name, store)
+        stats = no_local["image_stats"]
+        self.assertEqual(stats["count"], 5)
+        self.assertEqual(no_local["totals"]["images"], 5)
+        self.assertIsNone(stats["cost_cny"])
+        self.assertEqual(stats["days"], 2)
+        self.assertEqual(stats["best_day"], {"date": "2026-06-02", "images": 3})
+        self.assertEqual(no_local["monthly"][5]["images"], 5)
+
+        for status in ("not_provided", "unavailable"):
+            with self.subTest(status=status):
+                snap = {"sources": [image_source([
+                    {"date": "2026-06-03", "images": 99, "estimated_cost": "99"}
+                ], status=status)]}
+                out = summary(snap, self.table, self.tmp.name, store)
+                self.assertIsNone(out["image_stats"]["cost_cny"])
+                self.assertEqual(out["image_stats"]["count"], 5)
+
+        bad_value = {"sources": [{"id": "codex_images", "metrics": {"image_generation": {
+            "status": "available", "value": None}}}]}
+        out_bad = summary(bad_value, self.table, self.tmp.name, store)
+        self.assertIsNone(out_bad["image_stats"]["cost_cny"])
+        self.assertEqual(out_bad["image_stats"]["count"], 5)
+
+        for buckets in ([], [{"date": "2025-06-01", "images": 4, "estimated_cost": "4"}]):
+            out_empty = summary({"sources": [image_source(buckets, currency="CNY")]},
+                                self.table, self.tmp.name, store)
+            self.assertIsNone(out_empty["image_stats"]["cost_cny"])
+            self.assertEqual(out_empty["image_stats"]["count"], 5)
+
+        zero_cost = {"sources": [image_source([
+            {"date": "2026-07-01", "images": 2, "estimated_cost": "0"}])]}
+        out_zero = summary(zero_cost, self.table, None)
+        self.assertIsNotNone(out_zero["image_stats"]["cost_cny"])
+        self.assertEqual(out_zero["image_stats"]["cost_cny"], 0.0)
+        self.assertEqual(out_zero["image_stats"]["count"], 2)
+
+    def test_image_stats_empty_defaults(self):
+        out = summary({"sources": []}, self.table, self.tmp.name)
+        self.assertEqual(out["totals"]["images"], 0)
+        self.assertTrue(all(m["images"] == 0 for m in out["monthly"]))
+        stats = out["image_stats"]
+        self.assertEqual(stats["count"], 0)
+        self.assertIsNone(stats["cost_cny"])
+        self.assertEqual(stats["days"], 0)
+        self.assertEqual(stats["avg_per_active_day"], 0.0)
+        self.assertIsNone(stats["best_day"])
+        self.assertEqual(stats["monthly"], [{"month": f"2026-{m:02d}", "images": 0}
+                                            for m in range(1, 13)])
+        self.assertEqual(stats["basis"], "codex_image_files_local_cost_synced_counts")
 
 
 class ShapeAndPeakTests(unittest.TestCase):
@@ -350,6 +501,47 @@ class CollectionTests(unittest.TestCase):
         self.assertEqual(coll["by_rarity_in_year"]["common"], 1)
         self.assertEqual(coll["recent_in_year"][0]["card"], "ck_daily")
         self.assertEqual(coll["recent_in_year"][0]["name"], "每日签到")
+
+
+class ModelNameRankingTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.table = load_prices(self.tmp.name, "CNY")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_cross_app_aggregation_and_more_than_fifteen_models(self):
+        rows = []
+        # Shared model on two apps: 1,000 + 2,000 tokens must merge into 3,000 under one model name.
+        rows.append(row("2026-03-01", "shared-model", 1000, app="claude"))
+        rows.append(row("2026-03-02", "shared-model", 2000, app="codex"))
+        for i in range(21):
+            rows.append(row("2026-03-03", f"model-extra-{i:02d}", 100 + i, app="codex"))
+        snapshot = {"sources": [tokens_source("codex", rows)]}
+        # tokens_source with app field inside row: _usage_daily keeps app from row if present; force single source app if needed.
+        out = summary(snapshot, self.table, self.tmp.name)
+        self.assertEqual(len(out["by_model"]), 15, "legacy app-model top15 contract unchanged")
+        names = {entry["model"]: entry for entry in out["by_model_name"]}
+        self.assertIn("shared-model", names)
+        shared = names["shared-model"]
+        self.assertEqual(shared["tokens"], sum(r["total_tokens"] for r in rows if r["model"] == "shared-model"))
+        self.assertEqual(out["model_ranking_summary"]["total_models"], len({r["model"] for r in rows}))
+        self.assertEqual(len(out["by_model_name"]), out["model_ranking_summary"]["listed_models"])
+
+    def test_unpriced_tokens_flagged_only_on_affected_rows(self):
+        priced = [row("2026-03-01", "gpt-5.3-codex", 1000, app="codex")]
+        unpriced = [dict(row("2026-03-02", "totally-unknown-xyz", 500, app="mystery"), fresh_input=500)]
+        out = summary({"sources": [tokens_source("codex", priced), tokens_source("mystery", unpriced)]},
+                      self.table, self.tmp.name)
+        self.assertTrue(out["totals"]["cost_is_lower_bound"])
+        apps = {a["app"]: a for a in out["by_app"]}
+        self.assertEqual(apps["codex"]["unpriced_tokens"], 0)
+        self.assertEqual(apps["mystery"]["unpriced_tokens"], 500)
+        names = {m["model"]: m for m in out["by_model_name"]}
+        self.assertEqual(names["gpt-5.3-codex"]["unpriced_tokens"], 0)
+        self.assertEqual(names["totally-unknown-xyz"]["unpriced_tokens"], 500)
+        self.assertEqual(names["totally-unknown-xyz"]["cost_cny"], 0.0)
 
 
 class RouteTests(unittest.TestCase):

@@ -174,6 +174,11 @@ struct BackendClient {
         return json
     }
 
+    /// 原生积分 ↔ Token 等效投影（GET /v1/credit-tokens）。只读本机日志与缓存，不触发采集。
+    func getCreditTokens() async throws -> JSON {
+        try await projection("v1/credit-tokens", timeout: 30)
+    }
+
     private func projection(_ path: String, timeout: TimeInterval) async throws -> JSON {
         let r = try request(path, timeout: timeout)
         let data: Data, resp: URLResponse

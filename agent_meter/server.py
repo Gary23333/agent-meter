@@ -146,6 +146,11 @@ def make_server(service,token,port=8769):
                 except Exception:
                     self.send_json(500,{"error":"projection_failed"})
                 return
+            if route.path=="/v1/credit-tokens":
+                # Native credit <-> token projection from local billing logs; never collects.
+                try:self.send_json(200,service.credit_tokens())
+                except Exception:self.send_json(500,{"error":"credit_tokens_failed"})
+                return
             if route.path=="/v1/year-summary":
                 # Annual projection of cached data; never triggers a collection.
                 from urllib.parse import parse_qs

@@ -1,6 +1,6 @@
 # AgentMeter 本机 Agent 用量统计目录导览
 
-本地 main 的 macOS 版本为 0.15.1（更新源 update.joycine.xyz），GitHub 发布为 0.14.0。Windows Alpha 使用独立的应用、构建和 QA 入口。
+本地 main 的 macOS 版本为 0.17.0（更新源 update.joycine.xyz），GitHub 发布为 0.14.0。Windows Alpha 使用独立的应用、构建和 QA 入口。
 
 ## 阅读顺序
 
