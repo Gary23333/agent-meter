@@ -4,14 +4,17 @@ using static AgentMeter.Windows.UiScale;
 
 namespace AgentMeter.Windows;
 
-/// <summary>编辑覆盖内置快照的本机美元价格，不连接网络。</summary>
+/// <summary>编辑覆盖内置快照的本机美元价格；数据由后端价格表接口提供/保存。</summary>
 internal sealed class PriceEditor : Form
 {
     readonly DataGridView grid = new();
-    readonly string directory;
-    public PriceEditor(string directory)
+
+    public PriceEditor(string directory) : this(
+        () => PriceOverrides.Load(directory),
+        rows => PriceOverrides.Save(directory, rows)) { }
+
+    public PriceEditor(Func<IReadOnlyList<PriceRow>> load, Action<IReadOnlyList<PriceRow>> persist)
     {
-        this.directory = directory;
         Text = "自定义模型价格"; StartPosition = FormStartPosition.CenterParent;
         Font = new Font("Microsoft YaHei UI", 10F); ClientSize = Sz(760, 450); MinimumSize = Sz(620, 350);
         var note = new Label { Dock = DockStyle.Top, Height = S(76), Padding = Pad(14, 10, 14, 0),
@@ -27,18 +30,20 @@ internal sealed class PriceEditor : Form
         Controls.Add(grid); Controls.Add(footer); Controls.Add(note);
         try
         {
-            foreach (var row in PriceOverrides.Load(directory))
+            foreach (var row in load())
                 grid.Rows.Add(row.Model, Format(row.Input), Format(row.CacheRead), Format(row.CacheWrite), Format(row.Output));
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
-            note.Text = "自定义价格文件无法读取，未进行任何修改。请先备份并检查该文件。";
+            note.Text = "自定义价格无法读取，未进行任何修改。请先检查价格表或后端状态。";
             grid.Enabled = false; save.Enabled = false;
         }
-        save.Click += (_, _) => SaveRows();
+        save.Click += (_, _) => SaveRows(persist);
     }
+
     static string Format(decimal value) => value.ToString("0.############################", CultureInfo.InvariantCulture);
-    void SaveRows()
+
+    void SaveRows(Action<IReadOnlyList<PriceRow>> persist)
     {
         try
         {
@@ -57,7 +62,7 @@ internal sealed class PriceEditor : Form
                 }
                 rows.Add(new PriceRow(model, Rate(1), Rate(2), Rate(3), Rate(4)));
             }
-            PriceOverrides.Save(directory, rows);
+            persist(rows);
             DialogResult = DialogResult.OK; Close();
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or System.Security.SecurityException)

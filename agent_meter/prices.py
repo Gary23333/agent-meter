@@ -17,6 +17,7 @@ list price stays unmatched (unknown ≠ zero) and is named in the estimate's
 unmatched_models so the user can add it in the price table.
 """
 import json
+import math
 import time
 import re
 from decimal import Decimal
@@ -285,6 +286,42 @@ def _clean_aliases(value):
     return clean
 
 
+def price_file_status(runtime_dir):
+    """Validate the saved prices file without loading or appending defaults.
+
+    Returns "missing" when there is no file, "invalid" when the file exists but
+    cannot be trusted (the UI hides amounts instead of showing defaults as if
+    they were the user's own table), and "ok" otherwise.
+    """
+    path = Path(runtime_dir) / "prices.json"
+    if not path.exists():
+        return "missing"
+    try:
+        if path.stat().st_size > 1024 * 1024:
+            return "invalid"
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        allowed = {"currency", "models", "aliases", "peak_multipliers", "converted"}
+        if (not isinstance(data, dict) or set(data) - allowed
+                or data.get("currency") not in CURRENCIES
+                or not isinstance(data.get("models"), dict) or len(data["models"]) > 200):
+            return "invalid"
+        seen = set()
+        for pattern, row in data["models"].items():
+            if (not isinstance(pattern, str) or not 0 < len(pattern.strip()) <= 120
+                    or not isinstance(row, dict) or set(row) != set(PRICE_KEYS)):
+                return "invalid"
+            normalized = pattern.strip().lower().replace(".", "-")
+            if normalized in seen:
+                return "invalid"
+            seen.add(normalized)
+            for value in row.values():
+                if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0 <= value <= 1_000_000:
+                    return "invalid"
+        return "ok"
+    except (OSError, ValueError, TypeError, OverflowError):
+        return "invalid"
+
+
 def load_prices(runtime_dir, currency=None, *, fx_rate=None):
     """Optional currency previews reprice defaults and convert user overrides.
 
@@ -296,7 +333,7 @@ def load_prices(runtime_dir, currency=None, *, fx_rate=None):
         fx_rate = rate_from({"exchange_rate": exchange_rate(runtime_dir, time.time())})
     path = Path(runtime_dir) / "prices.json"
     try:
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
         if not isinstance(data, dict) or data.get("currency") not in CURRENCIES \
                 or not isinstance(data.get("models"), dict):
             raise ValueError()
@@ -365,7 +402,7 @@ def save_prices(runtime_dir, currency, models, aliases=None, peak_multipliers=No
 
 def _read_existing(path, key, default):
     try:
-        data = json.loads(Path(path).read_text())
+        data = json.loads(Path(path).read_text(encoding="utf-8-sig"))
         return data.get(key, default) if isinstance(data, dict) else default
     except (OSError, ValueError, json.JSONDecodeError):
         return default

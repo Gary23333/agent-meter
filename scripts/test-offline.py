@@ -55,8 +55,8 @@ def main():
             from agent_meter.model import SourceError
             default_config = collector.default_config
 
-            def isolated_defaults():
-                config = default_config()
+            def isolated_defaults(*args, **kwargs):
+                config = default_config(*args, **kwargs)
                 config.update(codex_binary=None, kimi_binary=None, codexbar_binary=None,
                               dreamina_binary=None,
                               design_probe_mcp=False, app_roots=[])

@@ -178,13 +178,19 @@ internal sealed class SyncDialog : Form
     JsonObject Connection()
     {
         if (config is null || master is null) throw new InvalidOperationException("sync_not_configured");
-        return new JsonObject
+        var connection = new JsonObject
         {
             ["base_url"] = config.BaseUrl,
             ["space_id"] = config.SpaceId,
             ["device_id"] = config.DeviceId,
             ["master_key"] = Convert.ToBase64String(master),
         };
+        if (owner.LocalSyncApi is { } api)
+        {
+            connection["local_api_url"] = api.Url;
+            connection["local_token"] = api.Token;
+        }
+        return connection;
     }
 
     async Task CreateSpaceAsync()
@@ -381,7 +387,17 @@ internal sealed class SyncDialog : Form
         {
             var input = Connection();
             input["settings"] = JsonNode.Parse(owner.SyncSettingsJson());
-            if (owner.LatestAccountsJson is { } latest) input["latest_accounts"] = JsonNode.Parse(latest);
+            if (owner.LocalSyncApi is not null)
+            {
+                string? payload = await owner.BuildSyncPayloadAsync(config.DeviceId, input["settings"], CancellationToken.None);
+                if (payload is not null)
+                {
+                    try { input["payload"] = JsonNode.Parse(payload); }
+                    catch (JsonException) { }
+                }
+            }
+            if (!input.ContainsKey("payload") && owner.LatestAccountsJson is { } latest)
+                input["latest_accounts"] = JsonNode.Parse(latest);
             string output = await SyncBackendClient.RunAsync("--sync-push", input.ToJsonString(), CancellationToken.None);
             var result = SyncRunResult.Read(output);
             if (result is null) { message.Text = "同步失败：" + Reason(output); return; }

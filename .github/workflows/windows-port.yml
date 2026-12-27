@@ -3,6 +3,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -144,6 +145,11 @@ jobs:
             $secondCards = $account | & ./windows/dist/AgentMeter/backend/AgentMeterBackend.exe --cards-update | ConvertFrom-Json
             if ($LASTEXITCODE -ne 0 -or @($secondCards.cards | Where-Object { $_.id -eq 'q5_80' -and $_.count -eq 1 }).Count -ne 1) { throw 'Quota card deduplication failed' }
           } finally { $env:LOCALAPPDATA = $savedLocalAppData }
+      - name: Smoke test shared backend server (shared routes)
+        shell: pwsh
+        run: |
+          ./.venv-win/Scripts/python.exe windows\qa\serve_smoke.py ./windows/dist/AgentMeter/backend/AgentMeterBackend.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Shared backend serve smoke test failed' }
       - name: Smoke test packaged budget with an isolated profile
         shell: pwsh
         run: |
@@ -293,7 +299,7 @@ jobs:
         run: |
           $errors = "$env:RUNNER_TEMP/render-demo-errors.txt"
           $app = Start-Process -FilePath (Resolve-Path './windows/dist/AgentMeter/AgentMeter.Windows.exe') -ArgumentList '--render-demo', "$env:RUNNER_TEMP/agentmeter-previews" -WindowStyle Hidden -RedirectStandardError $errors -PassThru -Wait
-          if ($app.ExitCode -ne 0 -or @(Get-ChildItem "$env:RUNNER_TEMP/agentmeter-previews/*.png").Count -ne 93) { Get-Content -LiteralPath $errors; throw 'Demo preview generation failed' }
+          if ($app.ExitCode -ne 0 -or @(Get-ChildItem "$env:RUNNER_TEMP/agentmeter-previews/*.png").Count -ne 107) { Get-Content -LiteralPath $errors; throw 'Demo preview generation failed' }
       - uses: actions/upload-artifact@v4
         with:
           name: AgentMeter-demo-previews
@@ -302,7 +308,7 @@ jobs:
       - name: Package portable build
         shell: pwsh
         run: ./windows/package.ps1
-      - name: 从 Explorer 托盘验证七页导航、方向键和面板开合
+      - name: 从 Explorer 托盘验证八页导航、方向键和面板开合
         shell: powershell
         run: ./windows/qa/explorer-tray.ps1 -Executable (Resolve-Path 'windows/dist/AgentMeter/AgentMeter.Windows.exe') -OutputDir "$env:RUNNER_TEMP/tray-replay"
       - uses: actions/upload-artifact@v4

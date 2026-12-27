@@ -4,7 +4,7 @@ $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 $python = Join-Path $root '.venv-win\Scripts\python.exe'
 if (-not (Test-Path -LiteralPath $python)) { throw 'Create .venv-win and install windows/requirements.txt first.' }
-& $python -m PyInstaller --noconfirm --clean --onedir --name AgentMeterBackend --paths . --collect-all tzdata --collect-all zstandard --collect-all cryptography windows\backend.py --distpath windows\dist --workpath windows\build\pyinstaller --specpath windows\build
+& $python -m PyInstaller --noconfirm --clean --onedir --name AgentMeterBackend --paths . --add-data "$root\agent_meter\helpers;agent_meter\helpers" --collect-submodules agent_meter --collect-submodules windows --collect-all tzdata --collect-all zstandard --collect-all cryptography windows\backend_entry.py --distpath windows\dist --workpath windows\build\pyinstaller --specpath windows\build
 if ($LASTEXITCODE -ne 0) { throw 'Backend build failed.' }
 $publishArgs = @('publish', 'windows\AgentMeter.Windows', '-c', 'Release', '-r', 'win-x64', '-o', 'windows\dist\AgentMeter')
 if ($FrameworkDependent) { $publishArgs += @('--self-contained', 'false') } else { $publishArgs += @('--self-contained', 'true') }
@@ -22,6 +22,11 @@ Copy-Item -LiteralPath 'pets\runtime\vendor\three.pet.min.js', 'pets\runtime\ven
 foreach ($pack in @('gauge', 'cat', 'bot', 'tibo', 'blob')) {
     Copy-Item -LiteralPath "pets\presets\$pack" -Destination "$petRoot\presets" -Recurse -Force
 }
+# 2026 年终总结：模板与离线 3D 运行时打进 YearSummary；sample.json 是开发样例，不打包。
+$yearRoot = 'windows\dist\AgentMeter\YearSummary'
+New-Item -ItemType Directory -Path "$yearRoot\vendor" -Force | Out-Null
+Copy-Item -LiteralPath 'year-summary\index.html', 'year-summary\style.css', 'year-summary\app.js' -Destination $yearRoot -Force
+Copy-Item -LiteralPath 'year-summary\vendor\three.global.js' -Destination "$yearRoot\vendor" -Force
 $licenses = 'windows\dist\AgentMeter\licenses'
 New-Item -ItemType Directory -Path $licenses -Force | Out-Null
 $basePython = (& $python -c 'import sys; print(sys.base_prefix)').Trim()

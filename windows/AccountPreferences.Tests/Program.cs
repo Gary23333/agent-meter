@@ -231,7 +231,16 @@ try
         CredentialVault.Write("deepseek", credentialId, "synthetic-key");
         if (CredentialVault.Read("deepseek", credentialId) != "synthetic-key") throw new InvalidOperationException("DeepSeek 凭据读取失败");
     }
-    finally { CredentialVault.Delete("test", credentialId); CredentialVault.Delete("deepseek", credentialId); }
+    catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1312)
+    {
+        // SSH / 非交互登录会话没有凭据管理器；交互式桌面与 CI 仍执行完整检查。
+        Console.WriteLine("当前登录会话无凭据管理器，跳过凭据读写检查");
+    }
+    finally
+    {
+        try { CredentialVault.Delete("test", credentialId); CredentialVault.Delete("deepseek", credentialId); }
+        catch (System.ComponentModel.Win32Exception) { }
+    }
     if (AccountPreferences.Load(directory) != AccountPreferences.Enabled)
         throw new InvalidOperationException("首次运行应启用账户查询");
     var changed = new AccountPreferences(false, true, false);
@@ -721,6 +730,118 @@ try
         throw new InvalidOperationException("面板应适应较小工作区");
     if (PanelPlacement.Fit(new Size(500, 760), new Rectangle(0, 0, 1920, 1040)) != new Size(500, 760))
         throw new InvalidOperationException("足够大的工作区不应改变面板尺寸");
+    // 2026 年终总结：可用期（北京时间）、文件名清洗、分享卡消息解析与 HTML 内联。
+    if (YearSummaryRules.IsAvailable(new DateTimeOffset(2025, 12, 31, 15, 59, 59, TimeSpan.Zero)) ||
+        !YearSummaryRules.IsAvailable(new DateTimeOffset(2025, 12, 31, 16, 0, 0, TimeSpan.Zero)) ||
+        !YearSummaryRules.IsAvailable(new DateTimeOffset(2027, 1, 31, 15, 59, 59, TimeSpan.Zero)) ||
+        YearSummaryRules.IsAvailable(new DateTimeOffset(2027, 1, 31, 16, 0, 0, TimeSpan.Zero)))
+        throw new InvalidOperationException("年终总结可用期时区边界错误");
+    if (YearSummaryShareCard.SanitizeFileName("..\\..\\evil.png") != "evil.png" ||
+        YearSummaryShareCard.SanitizeFileName("report.txt") != YearSummaryRules.ShareCardFilename() ||
+        YearSummaryShareCard.SanitizeFileName(null) != YearSummaryRules.ShareCardFilename() ||
+        YearSummaryShareCard.SanitizeFileName(new string('a', 100) + ".png").Length != YearSummaryShareCard.MaxFileNameLength)
+        throw new InvalidOperationException("分享卡文件名清洗错误");
+    {
+        string png = Convert.ToBase64String(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A });
+        var message = YearSummaryShareCard.ParseMessage("{\"type\":\"saveShareCard\",\"fileName\":\"../x.png\",\"pngBase64\":\"" + png + "\"}");
+        if (message.Card is null || message.Card.FileName != "x.png" || message.Card.Data.Length != 8)
+            throw new InvalidOperationException("分享卡消息解析错误");
+        if (YearSummaryShareCard.ParseMessage("{\"type\":\"other\",\"pngBase64\":\"" + png + "\"}").Card is not null)
+            throw new InvalidOperationException("非保存消息应忽略");
+        if (YearSummaryShareCard.ParseMessage("{\"type\":\"saveShareCard\",\"pngBase64\":\"AAAA\"}").Error is null)
+            throw new InvalidOperationException("非 PNG 数据应拒绝");
+    }
+    {
+        string summaryRoot = Path.Combine(directory, "year-summary-test");
+        Directory.CreateDirectory(Path.Combine(summaryRoot, "vendor"));
+        File.WriteAllText(Path.Combine(summaryRoot, "index.html"),
+            "<link rel=\"stylesheet\" href=\"./style.css\"><script id=\"year-data\" type=\"application/json\">/*__YEAR_DATA__*/</script>" +
+            "<script src=\"./vendor/three.global.js\"></script><script src=\"./app.js\"></script>");
+        File.WriteAllText(Path.Combine(summaryRoot, "style.css"), "body{}");
+        File.WriteAllText(Path.Combine(summaryRoot, "vendor", "three.global.js"), "window.THREE={};");
+        File.WriteAllText(Path.Combine(summaryRoot, "app.js"), "/*app*/");
+        string html = YearSummaryHTML.Assemble(summaryRoot, "{\"x\":\"</script>&\"}");
+        if (!html.Contains("<style>\nbody{}\n</style>") || !html.Contains("\\u003c/script\\u003e\\u0026") ||
+            !html.Contains("<script>\nwindow.THREE={};\n</script>") || !html.Contains("<script>\n/*app*/\n</script>"))
+            throw new InvalidOperationException("年终总结 HTML 内联或转义错误");
+        File.WriteAllText(Path.Combine(summaryRoot, "index.html"), "<html></html>");
+        try { YearSummaryHTML.Assemble(summaryRoot, "{}"); throw new InvalidOperationException("缺少标记应拒绝"); }
+        catch (InvalidDataException) { }
+    }
+    // 积分对应：格式函数、解析与口径（只读原生积分，不做金额换算）。
+    if (CreditTokensFormat.Credits("6990.1") != "6,990.10" || CreditTokensFormat.OverallPrice(0.1234) != "0.123" ||
+        CreditTokensFormat.TokensPerCredit(140000) != "14.0 万" || CreditTokensFormat.MillionTokens(12000000) != "12.00" ||
+        CreditTokensFormat.Percent(0.25) != "25%" || CreditTokensFormat.KindBadge("free") != "纯免费" ||
+        CreditTokensFormat.FormulaBadge("segmented") != "分段变价" || CreditTokensFormat.FreeSavingsRatio(10, 8) != 0.2)
+        throw new InvalidOperationException("积分对应格式函数错误");
+    using (var credit = JsonDocument.Parse("""
+    {"workbuddy":{"status":"available","periods":{"all":{"summary":{"requests":10,"tokens":4000000,"paid_requests":8,"paid_credits":"20.00","paid_credits_num":20,"paid_tokens":3000000,"free_requests":2,"free_tokens":1000000,"paid_tokens_per_credit":150000,"paid_credit_per_1m_overall":6.6667,"blended_credit_per_1m_overall":5.0,"sku_count":1,"paid_sku_count":1,"linear_sku_count":1},
+      "models":[{"sku":"hy4std","display_name":"混元 4 标准版","model":"hy4std","kind":"paid","requests":10,"tokens":4000000,"paid":{"requests":8,"credits":"20.00","credits_num":20,"tokens":3000000,"tokens_per_credit":150000,"credit_per_1m_overall":6.6667},"free":{"requests":2,"tokens":1000000},"unknown_credit":{"requests":0,"tokens":0},"formula":{"kind":"linear","active":{"sample_requests":8,"credit_per_1m":{"fresh_input":140,"cache_read":8,"output":280},"tokens_per_credit":{"fresh_input":7142,"cache_read":125000,"output":3571},"exact_match_rate":1}},"monthly":[{"month":"2026-12","requests":10,"paid_requests":8,"paid_credits":"20.00","paid_tokens":3000000,"credit_per_1m_overall":6.6667}]},
+       {"sku":"hy4-preview","display_name":"混元 4 预览版","model":"hy4-preview","kind":"free","requests":2,"tokens":1000000,"paid":{"requests":0,"credits":"0","credits_num":0},"free":{"requests":2,"tokens":1000000},"formula":{"kind":"not_applicable"},"monthly":[]}],
+      "aux":{"requests":1,"credits":"0.20","credits_num":0.2,"by_source":[{"source":"team_member","requests":1,"credits":"0.20","credits_num":0.2}]}}}},
+     "notes":{"paid_only":"只读本地账单"}}
+    """))
+    {
+        var parsed = CreditReport.Parse(credit.RootElement.GetRawText());
+        if (parsed is null || parsed.WorkbuddyStatus != "available" || parsed.Periods["all"].Models.Count != 2 ||
+            parsed.Periods["all"].Summary.PaidCreditsNum != 20 || parsed.Periods["all"].Aux.Requests != 1 ||
+            parsed.Periods["all"].Models[0].Formula.Kind != "linear" || parsed.Periods["all"].Models[0].Formula.Active?.ExactMatchRate != 1 ||
+            parsed.Periods["all"].Models[0].Monthly.Count != 1 || parsed.Periods["all"].Models[0].Paid.Credits != "20.00" ||
+            parsed.Notes.Count != 1 || CreditReport.Parse("{}")?.WorkbuddyStatus != "")
+            throw new InvalidOperationException("积分对应 JSON 解析错误");
+    }
+    // 共享快照投影：页面直接消费 schema 6 + 配套端点，保持模型匿名、价格与预测口径。
+    {
+        const string snapshotJson = """
+        {"schema_version":6,"collected_at":{"epoch_seconds":1800000000},"sources":[
+         {"id":"codex","status":"available","metrics":{
+           "quota":{"status":"available","value":[{"bucket":"codex","window_minutes":300,"remaining_percent":73,"resets_at":{"epoch_seconds":1800003600}}]},
+           "tokens":{"status":"available","value":{"periods":{"today":{"totals":{"total_tokens":1000,"requests":2,"fresh_input":600,"output":400},
+             "groups":[{"model":"gpt-5.3-codex","total_tokens":1000},{"model":"my-custom-model","total_tokens":50}]},"all":{"totals":{"total_tokens":1000,"requests":2,"fresh_input":600,"output":400},"groups":[{"model":"gpt-5.3-codex","total_tokens":1000}]}},
+             "daily_buckets":[{"date":"2027-01-15","tokens":1000}]}},
+           "cost":{"status":"available","value":{"periods":{"today":{"amount":"1.00","models":{"gpt-5.3-codex":"1.00"},"unmatched_models":[],"unsplit_models":[]},
+             "all":{"amount":"1.00","models":{"gpt-5.3-codex":"1.00"},"unmatched_models":[],"unsplit_models":[]}}}},
+           "image_generation":{"status":"available","value":{"periods":{"today":{"images":1},"7d":{"images":1},"30d":{"images":1},"all":{"images":1}}}}}},
+         {"id":"reset_forecast","status":"available","metrics":{"reset_forecast":{"status":"available","value":{"cache_state":"fresh","sources":[
+           {"source":"willreset","status":"available","updated_at":{"epoch_seconds":1799996400},"headline_24h":83,"self_reported":{"confidence":"high"}}],
+           "promises":[{"source":"willreset","label":"本周","quote":"可能重置","url":"https://example.com/p","has_clock":false}],
+           "news":{"events":[{"provider":"openai","announced_at":{"epoch_seconds":1800000000},"summary":"公开摘要","url":"https://example.com/n"}],"providers":{},"feeds":[]}}}}},
+         {"id":"mimo","status":"available","metrics":{"quota":{"status":"available","value":[{"bucket":"primary","remaining_percent":40}]}}}],
+         "collection":{"cards":{"q5_50":{"count":2}},"stats":{"active_days":3},"medals":[]}}
+        """;
+        const string pricesJson = """
+        {"currency":"USD","models":{"gpt-5.3-codex":{"input":1,"cache_read":0.1,"cache_write":0,"output":2,"peak_multiplier":1},"my-custom-model":{"input":5,"cache_read":0,"cache_write":0,"output":5,"peak_multiplier":1}},
+         "default_patterns":["gpt-5.3-codex"],"file_status":"ok","aliases":{}}
+        """;
+        const string activityJson = """
+        {"activities":[{"app":"codex","last_event_at":{"epoch_seconds":1799999940}}],"sources_meta":{"codex":{"status":"available"},"claude":{"status":"partial","reason":"partial"}}}
+        """;
+        const string budgetJson = """
+        {"status":"ok","config":{"daily_cny":"10","weekly_cny":"50","anomaly_multiplier":"2"},"daily":{"budget_cny":"10.000000","spent_cny":"7.25","partial":false}}
+        """;
+        const string syncJson = """
+        {"local_device":"local","devices":[{"device":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","name":"Other PC"}],"remote_quota":[
+          {"account":"remote-acct","bucket":"primary","window":"primary","observed_at":1800000000,"remaining_percent":60,"window_minutes":300,"provider":"mcode","device":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}]}
+        """;
+        var projected = SharedSnapshotProjection.Build(snapshotJson, pricesJson, activityJson, budgetJson, syncJson, 1800000000, true);
+        if (projected["price_status"]!.GetValue<string>() != "available" ||
+            projected["account"]!["quota"]!["value"]![0]!["remaining_percent"]!.GetValue<double>() != 73)
+            throw new InvalidOperationException("共享快照投影账户或价格状态错误");
+        var today = projected["history"]!["Codex"]!["value"]!["periods"]!["today"]!;
+        bool anonymized = today["groups"]!.AsArray().Any(row => row!["model"]!.GetValue<string>() == "未识别模型");
+        bool keptBuiltin = today["groups"]!.AsArray().Any(row => row!["model"]!.GetValue<string>() == "gpt-5.3-codex");
+        if (!anonymized || !keptBuiltin || projected["history"]!["Codex"]!["estimate"]!["amount_usd"]!.GetValue<string>() != "1.00")
+            throw new InvalidOperationException("共享快照投影模型匿名或花费估算错误");
+        if (projected["forecast"]!["ensemble"]!["24h"]!["weighted_median"]!.GetValue<double>() != 83 ||
+            projected["forecast"]!["promises"]!.AsArray().Count != 1 || projected["forecast"]!["news"]!["events"]!.AsArray().Count != 1)
+            throw new InvalidOperationException("共享快照预测投影错误");
+        if (projected["synced_quota"]!["accounts"]!.AsArray().Count != 1 ||
+            projected["synced_quota"]!["accounts"]![0]!["provider"]!.GetValue<string>() != "minimax_code" ||
+            projected["quota_cards"]!["distinct"]!.GetValue<int>() != 1 || projected["quota_cards"]!["cards"]!.AsArray().Count != 17)
+            throw new InvalidOperationException("共享快照同步额度或卡册投影错误");
+        if (projected["activity"]!["apps"]!.AsArray().Count != 1 || projected["budget"]!["status"]!.GetValue<string>() != "ok")
+            throw new InvalidOperationException("共享快照活动或预算投影错误");
+    }
     Console.WriteLine("账户、面板、主题、价格、提醒、报告和桌宠基础检查通过");
 }
 finally

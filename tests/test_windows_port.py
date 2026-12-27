@@ -296,6 +296,52 @@ class WindowsBackendTests(unittest.TestCase):
         self.assertNotIn('private-marker', json.dumps(result))
         self.assertNotIn('tomorrow', json.dumps(result))
 
+    def test_forecast_projects_promises_and_news_without_unsafe_fields(self):
+        now = 1800000000
+        value = {
+            'sources': [],
+            'promises': [
+                {'source': 'willreset', 'label': '本周窗口', 'quote': '可能重置', 'url': 'https://example.com/p',
+                 'at': {'epoch_seconds': now}, 'has_clock': True, 'floor_percent': 40,
+                 'open_at': {'epoch_seconds': now}, 'close_at': {'epoch_seconds': now + 3600},
+                 'target_at': {'epoch_seconds': now + 7200}, 'target_kind': 'window', 'time_zone': 'UTC',
+                 'private_field': 'private-marker'},
+                {'source': 'unknown', 'label': 'drop'},
+                {'source': 'willreset', 'url': 'javascript:alert(1)', 'quote': 'x' * 401},
+            ],
+            'news': {
+                'events': [
+                    {'provider': 'openai', 'kind': 'reset', 'announced_at': {'epoch_seconds': now},
+                     'summary': '公开摘要', 'url': 'https://example.com/n', 'verification': 'official',
+                     'private_field': 'private-marker'},
+                    {'provider': '', 'announced_at': {'epoch_seconds': now}},
+                    {'provider': 'openai', 'announced_at': {'epoch_seconds': True}},
+                ],
+                'providers': {'openai': {'name': 'OpenAI', 'resets': 2, 'banked': 1,
+                                         'last_reset_at': {'epoch_seconds': now}}},
+                'feeds': [{'source': 'rss', 'name': 'RSS', 'site': 'http://example.com',
+                           'status': 'available', 'observed_at': {'epoch_seconds': now}}],
+            },
+        }
+        source = {'status': 'available', 'metrics': {'reset_forecast': {'value': value}}}
+        result = backend.forecast_summary(source, now=now)
+        self.assertEqual(len(result['promises']), 2)
+        first, second = result['promises']
+        self.assertEqual(first['url'], 'https://example.com/p')
+        self.assertEqual(first['quote'], '可能重置')
+        self.assertEqual(first['floor_percent'], 40)
+        self.assertTrue(first['has_clock'])
+        self.assertIsNone(second['url'])
+        self.assertIsNone(second['quote'])
+        self.assertEqual(second['label'], None)
+        news = result['news']
+        self.assertEqual(len(news['events']), 1)
+        self.assertEqual(news['events'][0]['summary'], '公开摘要')
+        self.assertEqual(news['events'][0]['url'], 'https://example.com/n')
+        self.assertEqual(news['providers']['openai']['resets'], 2)
+        self.assertEqual(news['feeds'][0]['site'], 'http://example.com')
+        self.assertNotIn('private-marker', json.dumps(result))
+
     def test_forecast_refresh_requests_history_even_when_cache_exists(self):
         from tests.test_reset_forecast import NORMALIZE
         from agent_meter.reset_forecast import normalize_history

@@ -49,7 +49,7 @@ def account_connection_report(sources, targets=TARGETS):
 
 def fetch_sources(runtime_dir, port=8769):
     runtime = Path(runtime_dir).expanduser()
-    token = (runtime / "api.token").read_text().strip()
+    token = (runtime / "api.token").read_text(encoding="utf-8-sig").strip()
     request = Request("http://127.0.0.1:%d/v1/sources" % port,
                       headers={"Authorization": "Bearer " + token})
     with urlopen(request, timeout=120) as response:

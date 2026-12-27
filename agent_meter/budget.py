@@ -94,7 +94,7 @@ def clean_config(body, current=None):
 
 def load_budget(runtime_dir):
     try:
-        data = json.loads((Path(runtime_dir) / CONFIG_NAME).read_text())
+        data = json.loads((Path(runtime_dir) / CONFIG_NAME).read_text(encoding="utf-8-sig"))
         if not isinstance(data, dict) or data.get("schema") != SCHEMA:
             raise ValueError()
         return clean_config({k: v for k, v in data.items() if k != "schema"})
@@ -112,7 +112,7 @@ def save_budget(runtime_dir, body):
 def load_history(runtime_dir):
     """{date: {spent_cny, apps, models, partial}} — invalid rows are dropped."""
     try:
-        data = json.loads((Path(runtime_dir) / HISTORY_NAME).read_text())
+        data = json.loads((Path(runtime_dir) / HISTORY_NAME).read_text(encoding="utf-8-sig"))
         days = data.get("days") if isinstance(data, dict) and data.get("schema") == SCHEMA else None
         if not isinstance(days, dict):
             return {}

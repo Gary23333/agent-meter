@@ -461,6 +461,7 @@ def service_config(tmp):
         "gemini_dir": str(Path(tmp) / "none-gemini"),
         "opencode_db": str(Path(tmp) / "none-opencode.db"),
         "doubao_work_sessions_dir": str(Path(tmp) / "none-doubao"),
+        "kimi_code_sessions_dir": str(Path(tmp) / ".kimi-code" / "sessions"),
         "kimi_home": str(tmp),
     })
     return cfg

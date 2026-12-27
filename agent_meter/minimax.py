@@ -41,7 +41,7 @@ def credential_from_local_store(runtime_dir):
     if not path.is_file():
         return None, None
     try:
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return None, None
     key = data.get("api_key") if isinstance(data, dict) else None
@@ -51,14 +51,29 @@ def credential_from_local_store(runtime_dir):
     return key, (region if region in {"cn", "global"} else "cn")
 
 
-def collect_minimax(runtime_dir, now, timeout=15, app_key=None):
-    key = app_key or os.environ.get('MINIMAX_TOKEN_PLAN_KEY')
-    region = os.environ.get('MINIMAX_REGION', 'cn')
-    origin = ('menubar_app' if app_key else 'environment') if key else 'local_store'
-    if not key:
-        key, region = credential_from_local_store(runtime_dir)
+def collect_minimax(runtime_dir, now, timeout=15, app_key=None, region=None, allow_env=True):
+    if region is not None and region not in {'cn', 'global'}:
+        raise SourceError('invalid_minimax_region')
+    chosen = region
+    if allow_env:
+        key = app_key or os.environ.get('MINIMAX_TOKEN_PLAN_KEY')
+        if chosen is None:
+            chosen = os.environ.get('MINIMAX_REGION', 'cn')
+        origin = ('menubar_app' if app_key else 'environment') if key else 'local_store'
+        if not key:
+            key, stored_region = credential_from_local_store(runtime_dir)
+            if region not in {'cn', 'global'}:
+                chosen = stored_region
+    else:
+        # Explicit-credential platforms (Windows): only the session handed over
+        # by the app counts; ambient env keys and local store files are ignored.
+        key = app_key
+        origin = 'menubar_app'
+        if chosen is None:
+            chosen = 'cn'
     if not key:
         raise SourceError('minimax_credential_not_connected')
+    region = chosen
     if region not in {'cn','global'}:raise SourceError('invalid_minimax_region')
     # Current official FAQ endpoint; strictly validate the response contract.
     domain='www.minimax.cn' if region=='cn' else 'www.minimax.io'

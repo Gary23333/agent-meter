@@ -87,9 +87,10 @@ def normalize_web_usage(amount,cost,now):
             'cost_buckets_seen':charged}
 
 
-def collect_deepseek(now,timeout=15,key=None,user_token=None):
+def collect_deepseek(now,timeout=15,key=None,user_token=None,allow_env=True):
     # Key from the app (Keychain → memory) first, else the environment.
-    key=key or os.environ.get('DEEPSEEK_API_KEY')
+    if allow_env:
+        key=key or os.environ.get('DEEPSEEK_API_KEY')
     if not key:raise SourceError('deepseek_credential_not_connected')
     out=normalize_balance(get_json('https://api.deepseek.com/user/balance',key,timeout),now)
     # Console usage is display-only: it never enters the local-consumption sum.

@@ -58,7 +58,7 @@ def _read_store(path, list_key, corrupt_code):
     if not p.exists():
         return {"schema": STORE_SCHEMA, list_key: []}
     try:
-        data = json.loads(p.read_text())
+        data = json.loads(p.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         raise SourceError(corrupt_code) from None
     if not isinstance(data, dict) or data.get("schema") != STORE_SCHEMA \

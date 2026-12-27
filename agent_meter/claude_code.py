@@ -9,6 +9,7 @@ Contract follows CodexBar b0aa7fe ClaudeOAuthUsageFetcher (MIT).
 import json
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 from .claude_resets import BLOCK_KEY, QUERY, normalize_reset_cards
@@ -35,6 +36,9 @@ def read_credentials(home, timeout, security="/usr/bin/security", credential_pat
         raw = path.read_bytes()
     elif credential_path is not None:
         # 显式指定文件时不回退到 macOS 钥匙串，避免文件消失时执行错误的平台命令。
+        raise SourceError("claude_subscription_login_missing")
+    elif sys.platform != "darwin":
+        # 非 macOS 没有钥匙串命令行；只认 Claude Code 自己的凭据文件。
         raise SourceError("claude_subscription_login_missing")
     else:
         try:

@@ -19,7 +19,9 @@ internal static class BudgetState
         if (budget["config"] is not JsonObject config || !Same(config["daily_cny"], settings.Daily) ||
             !Same(config["weekly_cny"], settings.Weekly) || !Same(config["anomaly_multiplier"], settings.Multiplier))
         { snapshot["budget"] = new JsonObject { ["status"] = "loading" }; return; }
-        if (!settings.AlertsEnabled) budget["alerts_enabled"] = false;
+        // The shared /v1/budget payload has no enabled/alerts switches; the app
+        // owns those local preferences and applies them after the check above.
+        budget["alerts_enabled"] = settings.AlertsEnabled;
     }
     static bool Same(JsonNode? value, decimal? expected)
     {

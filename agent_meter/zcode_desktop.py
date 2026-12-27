@@ -85,7 +85,7 @@ def load_desktop_credentials(v2_dir, node_binary, timeout=15):
     if not path.is_file():
         raise SourceError("zcode_desktop_not_installed")
     try:
-        store = json.loads(path.read_text())
+        store = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         raise SourceError("zcode_desktop_credentials_unreadable") from None
     if not isinstance(store, dict):

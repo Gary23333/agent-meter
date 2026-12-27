@@ -21,7 +21,7 @@ from agent_meter.sync_remote import SyncRemoteError, SyncService
 from agent_meter.sync_store import (PROVIDER_ALIASES, device_names, load_store, remote_quota_history, replace_device,
                                     reset, resolve_accounts, set_local_device)
 
-MAX_INPUT = 64 * 1024
+MAX_INPUT = 8 * 1024 * 1024
 PAIR_POLL_SECONDS = 1.0
 # The server's slots live five minutes; stop a little early so the UI can say
 # "expired" before the next poll starts.
@@ -129,7 +129,27 @@ def devices(request, emit):
     return 0
 
 
-def _import_blobs(service, keys, device, manifest):
+def _local_api(request, method, path, body):
+    """Call the local shared backend over loopback (never an arbitrary URL)."""
+    import urllib.request
+    url = request.get("local_api_url")
+    token = request.get("local_token")
+    if not isinstance(url, str) or not url.startswith("http://127.0.0.1:") \
+            or not isinstance(token, str) or len(token) < 32:
+        return None
+    try:
+        payload = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        call = urllib.request.Request(url.rstrip("/") + path, data=payload, method=method,
+                                      headers={"Authorization": "Bearer " + token,
+                                               "Content-Type": "application/json"})
+        with urllib.request.urlopen(call, timeout=30) as response:
+            data = json.loads(response.read().decode("utf-8"))
+            return data if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def _import_blobs(service, keys, device, manifest, request=None):
     imported, failed = [], []
     for entry in manifest:
         remote = entry.get("device_id")
@@ -138,6 +158,11 @@ def _import_blobs(service, keys, device, manifest):
         try:
             sealed = service.blob(keys.space_id, remote, keys.auth_token)
             plain = json.loads(keys.open(sealed))
+            result = _local_api(request or {}, "PUT", "/v1/sync/import",
+                               {"local_device": device, "payload": plain, "own": False})
+            if result is not None and result.get("device"):
+                imported.append(remote)
+                continue
             record = parse_payload(plain)
             record["updated_at"] = time.time()
             replace_device(runtime_dir(), record, device)
@@ -160,16 +185,21 @@ def push(request, emit, snapshot=None):
         raise OSError("sync_directory_unavailable")
     service = _service(request)
     settings = clean_settings(request.get("settings"))
-    if snapshot is None:
-        from windows.backend import collect
+    payload = request.get("payload")
+    if isinstance(payload, dict):
+        if payload.get("device") != device:
+            raise SyncCryptoError("invalid_sync_payload")
+    else:
+        if snapshot is None:
+            from windows.backend import collect
 
-        snapshot = windows_snapshot(collect(False))
-    payload = build_payload(snapshot, device, settings)
+            snapshot = windows_snapshot(collect(False))
+        payload = build_payload(snapshot, device, settings)
     sealed = keys.seal(json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
     service.put(keys.space_id, device, keys.auth_token, sealed)
     set_local_device(directory, device)
     manifest = service.manifest(keys.space_id, keys.auth_token)
-    imported, failed = _import_blobs(service, keys, device, manifest)
+    imported, failed = _import_blobs(service, keys, device, manifest, request)
     _emit(emit, _report(keys.space_id, manifest, imported, failed, True))
     return 0
 
@@ -183,7 +213,7 @@ def pull(request, emit):
     service = _service(request)
     set_local_device(directory, device)
     manifest = service.manifest(keys.space_id, keys.auth_token)
-    imported, failed = _import_blobs(service, keys, device, manifest)
+    imported, failed = _import_blobs(service, keys, device, manifest, request)
     _emit(emit, _report(keys.space_id, manifest, imported, failed, False))
     return 0
 
@@ -203,7 +233,9 @@ def reset_local(request, emit):
     directory = runtime_dir()
     if directory is None:
         raise OSError("sync_directory_unavailable")
-    reset(directory)
+    result = _local_api(request, "POST", "/v1/sync/reset", {})
+    if result is None or result.get("reset") is not True:
+        reset(directory)
     _emit(emit, {"status": "ok", "reset": True})
     return 0
 

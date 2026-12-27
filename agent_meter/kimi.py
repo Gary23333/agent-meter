@@ -98,7 +98,7 @@ def instance_urls(home, server_root=None):
     root = Path(server_root) if server_root else Path(home)/".kimi-code"
     for path in sorted((root/"server/instances").glob("*.json")):
         try:
-            row = json.loads(path.read_text())
+            row = json.loads(path.read_text(encoding="utf-8-sig"))
             if row.get("host") not in {"127.0.0.1", "localhost"}:
                 continue
             if not process_exists(integer(row["pid"])):
@@ -117,7 +117,7 @@ def collect_kimi(home, binary, now, timeout=15, url=None, start_server=False, cw
     if not token_path.is_file():
         raise SourceError("kimi_server_token_missing")
     try:
-        token = token_path.read_text().strip()
+        token = token_path.read_text(encoding="utf-8-sig").strip()
     except OSError:
         raise SourceError("kimi_server_token_invalid") from None
     if not token or "\n" in token:

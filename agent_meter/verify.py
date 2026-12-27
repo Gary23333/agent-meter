@@ -1010,7 +1010,7 @@ def verify_snapshot(snapshot,config,native_reference=None):
     if ih is not None and ih["metrics"]["tokens"]["status"] in {"available","partial"}:
         try:
             store_path=config.get("history_store") or str(Path(config["runtime_dir"])/"imported-history.json")
-            store=json.loads(Path(store_path).read_text())
+            store=json.loads(Path(store_path).read_text(encoding="utf-8-sig"))
             for period in ("today","7d","30d","all"):
                 actual=ih["metrics"]["tokens"]["value"]["periods"][period]["totals"]
                 reference=reference_imported_history(store,*period_bounds(now,period,zone),zone)

@@ -16,6 +16,11 @@ MAX_PET_BODY = 4 * 1024
 MAX_SYNC_BODY = 8 * 1024 * 1024
 # Sources the app may switch off at runtime.
 TOGGLEABLE = {"claude", "codex", "kimi", "qoder", "minimax_code", "deepseek_api", "dreamina", "minimax_design", "workbuddy", "trae_cn", "reset_forecast", "reset_news"}
+# Account queries the app may switch off while keeping that source's local
+# token ledger (Windows-style per-provider account switches).
+ACCOUNT_TOGGLEABLE = {"claude", "codex", "kimi", "qoder", "minimax_code", "deepseek_api",
+                      "zcode", "volcengine", "mimo", "workbuddy", "trae_cn", "stepfun",
+                      "doubao", "antigravity", "dreamina", "minimax_design"}
 # Accounts whose daily rewards the claim endpoints accept (agent_meter/rewards.py).
 CLAIMABLE = {"trae_cn", "workbuddy", "qoder", "minimax_code"}
 
@@ -27,16 +32,24 @@ def load_or_create_token(path):
         fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
     except FileExistsError:
         if path.is_symlink():raise ValueError("token file cannot be a symlink")
-        token=path.read_text().strip()
+        token=path.read_text(encoding="utf-8").strip()
         if len(token)<32:raise ValueError("invalid local token")
-        os.chmod(path,0o600)
+        try:os.chmod(path,0o600)
+        except OSError:pass
         return token
     token=secrets.token_urlsafe(32)
     with os.fdopen(fd,"w") as handle:handle.write(token+"\n")
     return token
 
 
-def make_server(service,token,port=8769):
+def make_server(service,token,port=8769,extra_routes=None):
+    """Build the local API server.
+
+    ``extra_routes`` lets a platform shell add authenticated endpoints without
+    changing the cross-platform API: a mapping of ``(method, path)`` to
+    ``handler(service) -> (status, payload)``.  It is used by the Windows
+    compatibility projection and is absent on macOS.
+    """
     class Handler(BaseHTTPRequestHandler):
         def log_message(self,*args):
             pass
@@ -68,6 +81,13 @@ def make_server(service,token,port=8769):
             route=urlsplit(self.path)
             if (route.query and route.path!="/v1/year-summary") or len(self.path)>200:
                 self.send_json(400,{"error":"unsupported_query"});return
+            if extra_routes:
+                handler=extra_routes.get(("GET",route.path))
+                if handler is not None:
+                    try:self.send_json(200,handler(service))
+                    except LookupError:self.send_json(404,{"error":"snapshot_not_cached"})
+                    except Exception:self.send_json(500,{"error":"extension_route_failed"})
+                    return
             if route.path=="/v1/health":
                 self.send_json(200,{"status":"ok","schema_version":SCHEMA_VERSION});return
             if route.path=="/v1/snapshot/cached":
@@ -76,7 +96,7 @@ def make_server(service,token,port=8769):
                 else:self.send_json(200,data)
                 return
             if route.path in {"/v1/prices","/v1/prices/USD","/v1/prices/CNY"}:
-                from .prices import load_prices
+                from .prices import FX_FALLBACK, default_prices, load_prices, price_file_status
                 from .peak import WINDOW
                 from .model_catalog import catalog_status
                 currency = route.path.rsplit("/",1)[-1] if route.path != "/v1/prices" else None
@@ -85,6 +105,8 @@ def make_server(service,token,port=8769):
                                     "models":{p:{**dict(zip(("input","cache_read","cache_write","output"),v)),
                                                  "peak_multiplier":table.peak_multipliers.get(p,1.0)}
                                               for p,v in table.models.items()},
+                                    "default_patterns":sorted(default_prices(table.currency, FX_FALLBACK)),
+                                    "file_status":price_file_status(service.config["runtime_dir"]),
                                     "peak_window":WINDOW,
                                     "peak_multipliers":table.peak_overrides,
                                     "user_patterns":sorted(table.user_models),
@@ -285,6 +307,14 @@ def make_server(service,token,port=8769):
 
         def do_POST(self):
             if not self.authorized():return
+            if extra_routes:
+                handler=extra_routes.get(("POST",urlsplit(self.path).path))
+                if handler is not None:
+                    if self.headers.get("Content-Length","0")!="0" or self.headers.get("Transfer-Encoding"):
+                        self.send_json(400,{"error":"body_not_allowed"});self.close_connection=True;return
+                    try:self.send_json(200,handler(service))
+                    except Exception:self.send_json(500,{"error":"extension_route_failed"})
+                    return
             if self.path=="/v1/forecast/announcement":
                 # Manual announcement time: a fact only, never a probability or a clock.
                 body=self.read_json(MAX_SESSION_BODY)
@@ -487,16 +517,20 @@ def make_server(service,token,port=8769):
             if self.path=="/v1/preferences":
                 # Device-local switches only. Claiming has no preference: it
                 # runs when the user asks for it and at no other time.
-                ok=isinstance(body,dict) and "disabled_sources" in body and set(body)<={"disabled_sources","low_resource_mode","skip_ledgers_low_resource"}
+                ok=isinstance(body,dict) and "disabled_sources" in body and set(body)<={"disabled_sources","low_resource_mode","skip_ledgers_low_resource","disabled_accounts"}
                 off=body.get("disabled_sources") if ok else None
                 low=body.get("low_resource_mode",False) if ok else None
                 skip=body.get("skip_ledgers_low_resource",[]) if ok else None
+                account_off=body.get("disabled_accounts",[]) if ok else None
                 if not isinstance(off,list) or any(x not in TOGGLEABLE for x in off) \
                         or not isinstance(low,bool) \
-                        or not isinstance(skip,list) or any(not isinstance(x,str) for x in skip):
+                        or not isinstance(skip,list) or any(not isinstance(x,str) for x in skip) \
+                        or not isinstance(account_off,list) or any(x not in ACCOUNT_TOGGLEABLE for x in account_off):
                     self.send_json(400,{"error":"invalid_preferences"});return
                 prefs={"disabled_sources":sorted(set(off)),"low_resource_mode":low,
                        "skip_ledgers_low_resource":sorted(set(skip))}
+                if "disabled_accounts" in body:
+                    prefs["disabled_accounts"]=sorted(set(account_off))
                 service.set_preferences(prefs)
                 self.send_json(200,prefs);return
             if self.path=="/v1/prices":

@@ -14,6 +14,7 @@ open files, remote peers, standard streams, memory. Command lines are redacted
 is never given a command line at all because its arguments can carry a prompt.
 Nothing here signals, kills or renices a process.
 """
+import json
 import os
 import re
 import shutil
@@ -33,7 +34,7 @@ MAX_DEPTH = 10
 COMMAND_LIMIT = 120
 ORPHAN_SLACK_SECONDS = 3
 MEMORY_LIMIT = 4000
-SUPPORTED_PLATFORMS = ("darwin", "linux")
+SUPPORTED_PLATFORMS = ("darwin", "linux", "win32")
 
 
 @dataclass(frozen=True)
@@ -176,21 +177,29 @@ def listening_ports(text):
 # --- harness detection ----------------------------------------------------------
 
 def _basename(path):
-    return PurePath(path).name if path else ""
+    if not path:
+        return ""
+    return re.split(r"[\\/]", str(path))[-1]
 
 
 def match_harness(proc, harnesses=HARNESSES):
     """The harness this process IS (not one it merely started), judged by executable and script."""
-    exe = _basename(proc.exe) or _basename(proc.command.split(" ", 1)[0])
+    def clean_exe(value):
+        name = _basename(value).strip('"\'')
+        if name.lower().endswith((".exe", ".cmd", ".bat")):
+            name = name[:-4]
+        return name
+    exe = clean_exe(proc.exe) or clean_exe(proc.command.split(" ", 1)[0] if proc.command else "")
     for h in harnesses:
         if exe in h.exes:
             return h
+    command = proc.command.replace("\\", "/")
     if INTERPRETER.match(exe):
-        tokens = proc.command.split()
+        tokens = [token.strip('"\'') for token in command.split()]
         script = next((t for t in tokens[1:] if not t.startswith("-")), "")
         base = _basename(script)
         for h in harnesses:
-            if base in h.scripts or any(hint in proc.command for hint in h.hints):
+            if base in h.scripts or any(hint in command for hint in h.hints):
                 return h
     return None
 
@@ -338,16 +347,174 @@ def _find(*candidates):
 def default_runner(argv, timeout=4.0):
     """Runs a fixed, absolute command with a clean environment; returns stdout ('' on any failure)."""
     try:
-        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, errors="replace",
-                              env={"LC_ALL": "C", "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"})
+        if sys.platform == "win32":
+            done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, errors="replace",
+                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        else:
+            done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, errors="replace",
+                                  env={"LC_ALL": "C", "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"})
         return done.stdout
     except (OSError, subprocess.SubprocessError):
         return ""
 
 
-def _empty(now, status, reason=None):
+def _cim_epoch(value):
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value) if value > 1e12 else float(value) / 1000.0
+    if isinstance(value, str):
+        match = re.search(r"/Date\((-?\d+)", value)
+        if match:
+            try:
+                return int(match.group(1)) / 1000.0
+            except ValueError:
+                return None
+        try:
+            from datetime import datetime
+            return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+        except ValueError:
+            return None
+    return None
+
+
+def windows_process_table(now, runner=None):
+    """Read the Windows process table through CIM (read-only, no environment/flags)."""
+    runner = runner or default_runner
+    shell = shutil.which("powershell.exe") or os.path.join(
+        os.environ.get("SystemRoot", "C:\\Windows"),
+        "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+    script = ("$ErrorActionPreference='SilentlyContinue'; "
+              "@(Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,ExecutablePath,"
+              "CommandLine,WorkingSetSize,UserModeTime,KernelModeTime,CreationDate) | ConvertTo-Json -Compress -Depth 2")
+    text = runner([shell, "-NoProfile", "-NonInteractive", "-Command", script], 8.0)
+    try:
+        data = json.loads(text) if text and text.strip() else []
+    except (ValueError, TypeError):
+        return {}
+    rows = data if isinstance(data, list) else [data] if isinstance(data, dict) else []
+    procs = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        try:
+            pid = int(row.get("ProcessId"))
+            ppid = int(row.get("ParentProcessId") or 0)
+        except (TypeError, ValueError):
+            continue
+        if pid <= 0:
+            continue
+        name = row.get("Name") if isinstance(row.get("Name"), str) else ""
+        path = row.get("ExecutablePath") if isinstance(row.get("ExecutablePath"), str) else name
+        exe = _basename(path)
+        if exe.lower().endswith((".exe", ".cmd", ".bat")):
+            exe = exe[:-4]
+        command = row.get("CommandLine") if isinstance(row.get("CommandLine"), str) and row.get("CommandLine").strip() else name
+        try:
+            rss = int(row.get("WorkingSetSize") or 0)
+        except (TypeError, ValueError):
+            rss = 0
+        try:
+            cpu_seconds = (float(row.get("UserModeTime") or 0) + float(row.get("KernelModeTime") or 0)) / 1e7
+        except (TypeError, ValueError):
+            cpu_seconds = 0.0
+        created = _cim_epoch(row.get("CreationDate"))
+        elapsed = max(0.0, now - created) if created else 0.0
+        pcpu = round(cpu_seconds / elapsed * 100, 1) if elapsed > 0.5 else 0.0
+        procs[pid] = Proc(pid, ppid, pid, 0, "S", pcpu, max(0, rss // 1024), elapsed,
+                          cpu_seconds, exe=exe, command=command)
+    return procs
+
+
+def _collect_windows(now, runner, memory, harnesses, own_pid):
+    procs = windows_process_table(now, runner)
+    if not procs:
+        return _empty(now, "unavailable", "windows_process_query_failed", platform="win32")
+    me = os.getpid() if own_pid is None else own_pid
+    children = defaultdict(list)
+    for p in procs.values():
+        children[p.ppid].append(p.pid)
+    mine = _descendants(children, me) if me in procs else {me}
+    roots = {pid: match_harness(p, harnesses) for pid, p in procs.items() if pid not in mine}
+    roots = {pid: h for pid, h in roots.items() if h}
+    outer = [pid for pid in roots if not any(a in roots for a in _ancestors(procs, pid))]
+    start_of = {pid: now - p.elapsed for pid, p in procs.items()}
+    attributed = set()
+
+    def walk(root_pid):
+        order, seen, stack = [], set(), [(root_pid, 0)]
+        while stack:
+            pid, depth = stack.pop()
+            if pid in seen or pid in mine or pid in attributed or depth > MAX_DEPTH:
+                continue
+            seen.add(pid)
+            order.append((pid, depth))
+            kids = sorted(children.get(pid, ()), key=lambda c: -start_of.get(c, 0))
+            stack.extend((c, depth + 1) for c in kids)
+        attributed.update(seen)
+        return order
+
+    groups = [{"harness": roots[pid], "root": pid, "alive": True, "order": walk(pid)} for pid in sorted(outer)]
+    orphan_roots = defaultdict(list)
+    for pid, p in procs.items():
+        if pid in attributed or pid in mine:
+            continue
+        app = memory.owner(pid, start_of[pid])
+        if app and (p.ppid <= 1 or p.ppid not in procs):
+            orphan_roots[app].append(pid)
+    by_app = {h.app: h for h in harnesses}
+    for app, pids in sorted(orphan_roots.items()):
+        if app not in by_app:
+            continue
+        order = [row for pid in sorted(pids) for row in walk(pid)]
+        if order:
+            groups.append({"harness": by_app[app], "root": None, "alive": False, "order": order})
+
+    home = os.path.expanduser("~")
+    out, total_procs, total_cpu, total_rss, budget = [], 0, 0.0, 0, MAX_PROCESSES
+    owned = {}
+    for g in groups:
+        h, items, g_cpu, g_rss, count = g["harness"], [], 0.0, 0, 0
+        for pid, depth in g["order"]:
+            p = procs[pid]
+            owned[pid] = (h.app, start_of[pid])
+            cpu, basis = memory.cpu_percent(p, start_of[pid], now)
+            g_cpu += cpu
+            g_rss += p.rss_kb * 1024
+            if pid == g["root"]:
+                continue
+            core = match_harness(p, harnesses) is not None
+            name, command = describe(p, home)
+            kind = "harness" if core else classify(name, command, [])
+            count += 0 if core else 1
+            if len(items) < MAX_PER_HARNESS and budget > 0:
+                budget -= 1
+                items.append({"pid": pid, "ppid": p.ppid, "depth": depth, "name": name,
+                              "command": command if not core else name, "kind": kind, "state": state_of(p.stat),
+                              "cpu_percent": cpu, "cpu_basis": basis, "rss_bytes": p.rss_kb * 1024,
+                              "uptime_seconds": int(p.elapsed), "started_at": timestamp(start_of[pid]),
+                              "ports": [], "orphaned": not g["alive"], "core": core, "owner_uid": p.uid})
+        rows = len(g["order"]) - (1 if g["root"] is not None else 0)
+        oldest = min((procs[pid].elapsed for pid, _ in g["order"]), default=None) if g["root"] is None else None
+        total_procs += count
+        total_cpu += g_cpu
+        total_rss += g_rss
+        out.append({"app": h.app, "label": h.label, "pid": g["root"], "alive": g["alive"],
+                    "uptime_seconds": int(procs[g["root"]].elapsed) if g["root"] is not None else (int(oldest) if oldest is not None else None),
+                    "started_at": timestamp(start_of[g["root"]]) if g["root"] is not None else None,
+                    "project_path": None, "project_alias": None,
+                    "process_count": count, "cpu_percent": round(g_cpu, 1), "rss_bytes": g_rss,
+                    "truncated": rows > len(items), "processes": items})
+    memory.remember(owned, set(procs))
+    out.sort(key=lambda g: (not g["alive"], -g["cpu_percent"], g["pid"]))
+    payload = _empty(now, "available", platform="win32")
+    payload["harnesses"] = out
+    payload["totals"] = {"harness_count": len(out), "process_count": total_procs,
+                         "cpu_percent": round(total_cpu, 1), "rss_bytes": total_rss}
+    return payload
+
+
+def _empty(now, status, reason=None, platform=None):
     return {"schema_version": SCHEMA_VERSION, "generated_at": timestamp(now), "scope": "harness_spawned_only",
-            "platform": sys.platform, "status": status, "reason": reason, "harnesses": [],
+            "platform": platform or sys.platform, "status": status, "reason": reason, "harnesses": [],
             "totals": {"harness_count": 0, "process_count": 0, "cpu_percent": 0.0, "rss_bytes": 0},
             "notes": ["only_harness_descendants", "no_environment_read", "read_only_no_signals"]}
 
@@ -371,14 +538,17 @@ def _ancestors(procs, pid, limit=64):
     return out
 
 
-def collect_processes(config=None, now=None, runner=None, memory=None, harnesses=HARNESSES, own_pid=None):
+def collect_processes(config=None, now=None, runner=None, memory=None, harnesses=HARNESSES, own_pid=None, platform=None):
     """The payload for GET /v1/processes. Never raises: failures become `status: unavailable`."""
     import time as _time
     now = _time.time() if now is None else float(now)
-    if sys.platform not in SUPPORTED_PLATFORMS:
-        return _empty(now, "unsupported_platform", "process_monitor_needs_macos_or_linux")
-    runner = runner or default_runner
+    platform = sys.platform if platform is None else platform
+    if platform not in SUPPORTED_PLATFORMS:
+        return _empty(now, "unsupported_platform", "process_monitor_needs_macos_or_linux", platform=platform)
     memory = memory if memory is not None else ProcessMemory()
+    if platform == "win32":
+        return _collect_windows(now, runner, memory, harnesses, own_pid)
+    runner = runner or default_runner
     ps = _find("/bin/ps", "/usr/bin/ps", "ps")
     if not ps:
         return _empty(now, "unavailable", "ps_not_found")

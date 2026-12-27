@@ -41,7 +41,7 @@ def _bucket(value):
 def load_store(runtime_dir):
     """Read valid buckets independently; a damaged file never becomes a crash."""
     try:
-        value = json.loads(store_path(runtime_dir).read_text())
+        value = json.loads(store_path(runtime_dir).read_text(encoding="utf-8-sig"))
     except (OSError, ValueError, RecursionError):
         return _empty()
     if not isinstance(value, dict) or value.get("schema") != STORE_SCHEMA:
@@ -59,7 +59,7 @@ def read_error(runtime_dir):
     if not path.exists():
         return None
     try:
-        value = json.loads(path.read_text())
+        value = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError, RecursionError):
         return "usage_archive_read_failed"
     return None if isinstance(value, dict) and value.get("schema") == STORE_SCHEMA else "usage_archive_read_failed"

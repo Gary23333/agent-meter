@@ -2,6 +2,8 @@
 
 目标是以 [Gary23333/agent-meter](https://github.com/Gary23333/agent-meter) v0.11.0（提交 `ac547d0`）为对照，完成具备相近功能完整度与视觉质量的 Windows 版本。系统托盘是常驻入口；账户额度与本机账本分别计量。保留原作者 MIT 版权声明，并在仓库、安装包中说明依赖与来源。
 
+> **2026-12-28 v2 对齐改造状态（详见 `CHANGELOG.md` 未发布与 `docs/agent-knowledge/README.md`）**：Windows 后端已改为复用 macOS 的共享 `agent_meter` HTTP 服务（`AgentMeterBackend.exe serve`）；C# 通过 `SharedSnapshotProjection` / `ForecastProjection` 直接消费 `/v1/snapshot/cached`、`POST /v1/refresh` 与价格/活动/预算/同步历史端点，已移除 `windows/compat.py` 投影层。界面导航对齐 macOS 8 页（账户/应用/进程/预测/用量/积分对应/桌宠/收集），新增积分对应、进程（Windows PowerShell CIM 采集）、独立报告窗口、数据状态与省资源窗口、收集册补全、2026 年终总结、预测承诺/新闻/落地校验；同步本地载荷/导入与价格/预算/桌宠偏好已迁 HTTP。**实机验收（2026-12-28）**：已通过用户提供的 Windows 10 实机（SSH 隔离目录）执行 CI 等价步骤：Python 325 项测试、C# 测试、PyInstaller + self-contained 打包、`serve_smoke.py`（含 `/v1/processes`）、隔离刷新与后台/托盘/活动冒烟及演示启动均通过；实机修复了 `build.ps1` 的 `--add-data` 路径、跨平台测试假设与积分格式测试期望。随后通过 RDP 交互桌面会话补齐 C# 凭据管理器测试、`--render-demo`（107 张）、`--navigation-paint-smoke`、`--popup-ui-smoke`、`--pet3d-smoke`（11 张）与 `--webview-smoke`，全部退出码 0。已按用户要求持久安装到 `%LOCALAPPDATA%\Programs\AgentMeter` + 桌面快捷方式；针对实机首次打开无数据的情况补充未登录账户卡片、本机历史累计与「查看全部」入口，卡片详情不再溢出。GitHub Actions 因未授权推送尚未触发（workflow 已加 `workflow_dispatch`）；需要 GitHub 托管隔离桌面的 `explorer-tray.ps1` 未在真实设备执行。本文件以下历史验收记录保持原样。
+
 ## 下一轮验收重点
 
 1. **复核其他设备上的导航表现。** 已定位并修复正文切页后页头仍停留在旧选项的一种情形。接下来在 200% 和两块不同缩放的显示器上复核，记录面板在哪块屏上打开、是否恰逢刷新，并保留文字重叠或旧高亮出现时的画面。

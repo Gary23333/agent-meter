@@ -55,7 +55,7 @@ def fetch_quote(now):
 
 def _read_cache(path):
     try:
-        data = json.loads(path.read_text())
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
         _rate(data["usd_cny"])
         if data["source"] == "yahoo_finance" and type(data["quoted_at"]) is int \
                 and type(data["fetched_at"]) in (float, int) \

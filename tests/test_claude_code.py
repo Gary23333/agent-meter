@@ -44,6 +44,7 @@ class ClaudeCodeTests(unittest.TestCase):
     def test_keychain_read_is_query_only(self):
         payload = json.dumps({"claudeAiOauth": OAUTH}).encode()
         with tempfile.TemporaryDirectory() as home, \
+                patch("agent_meter.claude_code.sys.platform", "darwin"), \
                 patch("agent_meter.claude_code.subprocess.run", return_value=keychain(0, payload)) as run:
             self.assertEqual(read_credentials(home, 5)["accessToken"], "PRIVATE_ACCESS")
         args = run.call_args.args[0]
@@ -51,7 +52,8 @@ class ClaudeCodeTests(unittest.TestCase):
         self.assertFalse(run.call_args.kwargs.get("shell", False))
 
     def test_keychain_states(self):
-        with tempfile.TemporaryDirectory() as home:
+        with tempfile.TemporaryDirectory() as home, \
+                patch("agent_meter.claude_code.sys.platform", "darwin"):
             for code, expected in [(44, "claude_subscription_login_missing"), (128, "claude_keychain_denied")]:
                 with patch("agent_meter.claude_code.subprocess.run", return_value=keychain(code)):
                     with self.assertRaises(SourceError) as ctx:

@@ -59,6 +59,89 @@ class ServerCase(unittest.TestCase):
         return value
 
 
+class LocalHttpBridgeTests(ServerCase):
+    def _local_server(self, calls):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+        class Handler(BaseHTTPRequestHandler):
+            def _read(self):
+                length = int(self.headers.get("Content-Length") or 0)
+                return json.loads(self.rfile.read(length)) if length else {}
+
+            def _send(self, value):
+                body = json.dumps(value).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_PUT(self):
+                body = self._read()
+                calls.append((self.command, self.path, self.headers.get("Authorization"), body))
+                payload = body.get("payload") if isinstance(body, dict) else {}
+                self._send({"device": payload.get("device"), "rows": 0, "stored": True})
+
+            def do_POST(self):
+                body = self._read()
+                calls.append((self.command, self.path, self.headers.get("Authorization"), body))
+                self._send({"reset": True})
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(lambda: (server.shutdown(), thread.join(5), server.server_close()))
+        return "http://127.0.0.1:%d" % server.server_address[1]
+
+    def test_push_prebuilt_payload_and_import_via_local_http(self):
+        space, master = random_identifier(), random_master_key()
+        a, b = random_identifier(), random_identifier()
+        self.assertEqual(run(sync_ops.create_space,
+                             self.request(space, master, a))[0]["status"], "ok")
+        run(lambda req, emit: sync_ops.push(req, emit, snapshot=snapshot()),
+            self.request(space, master, a))
+        calls = []
+        local = self._local_server(calls)
+        token = "x" * 64
+        payload = {"device": b, "schema": 1}
+        with unittest.mock.patch("windows.sync_ops.replace_device") as fallback:
+            pushed = run(sync_ops.push, self.request(
+                space, master, b, payload=payload, local_api_url=local, local_token=token))[0]
+            self.assertEqual(pushed["imported"], [a])
+            self.assertEqual(pushed["failed"], [])
+            fallback.assert_not_called()
+        self.assertEqual(len(calls), 1)
+        method, path, auth, body = calls[0]
+        self.assertEqual((method, path, auth), ("PUT", "/v1/sync/import", "Bearer " + token))
+        self.assertEqual(body["local_device"], b)
+        self.assertIs(body["own"], False)
+        self.assertEqual(body["payload"]["device"], a)
+
+        calls.clear()
+        with unittest.mock.patch("windows.sync_ops.reset") as fallback_reset:
+            result = run(sync_ops.reset_local, self.request(
+                space, master, b, local_api_url=local, local_token=token))[0]
+            self.assertTrue(result["reset"])
+            fallback_reset.assert_not_called()
+        self.assertEqual(calls[0][:3], ("POST", "/v1/sync/reset", "Bearer " + token))
+
+    def test_prebuilt_payload_device_mismatch_and_local_url_gate(self):
+        space, master = random_identifier(), random_master_key()
+        a = random_identifier()
+        self.assertEqual(run(sync_ops.create_space,
+                             self.request(space, master, a))[0]["status"], "ok")
+        with self.assertRaises(Exception):
+            run(sync_ops.push, self.request(space, master, a, payload={"device": "other"}))
+        token = "x" * 64
+        self.assertIsNone(sync_ops._local_api(
+            {"local_api_url": "https://example.com", "local_token": token}, "PUT", "/v1/sync/import", {}))
+        self.assertIsNone(sync_ops._local_api(
+            {"local_api_url": "http://127.0.0.1:1", "local_token": "short"}, "PUT", "/v1/sync/import", {}))
+
+
 class SpaceTests(ServerCase):
     def test_create_push_pull_devices(self):
         space, master = random_identifier(), random_master_key()

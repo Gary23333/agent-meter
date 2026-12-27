@@ -4,6 +4,7 @@ Nothing here edits a user's tool configuration: `hooks` only prints text to past
 """
 import argparse
 import json
+import os
 import shlex
 import sys
 import time
@@ -19,18 +20,28 @@ STATE_LABELS = {
     "excited": "期待", "confused": "拿不准", "sleeping": "睡觉", "idle": "待机"}
 
 
+def saved_runtime_dir():
+    """Installed-app runtime directory for this platform (never guessed)."""
+    if sys.platform == "win32":
+        local = os.environ.get("LOCALAPPDATA")
+        return Path(local) / "AgentMeter" if local and Path(local).is_absolute() else None
+    return Path.home() / "Library/Application Support/AgentMeter/.runtime"
+
+
 def runtime_dirs(explicit=None):
     if explicit:
         yield Path(explicit)
     yield Path.cwd() / ".runtime"
-    yield Path.home() / "Library/Application Support/AgentMeter/.runtime"
+    saved = saved_runtime_dir()
+    if saved is not None:
+        yield saved
 
 
 def find_token(explicit=None):
     for directory in runtime_dirs(explicit):
         token_file = directory / "api.token"
         if token_file.is_file() and not token_file.is_symlink():
-            token = token_file.read_text().strip()
+            token = token_file.read_text(encoding="utf-8").strip()
             if len(token) >= 32:
                 return token_file, token
     return None, None
@@ -55,7 +66,7 @@ def request(args, method, path, payload=None):
 
 def load_json(path):
     try:
-        return json.loads(Path(path).read_text())
+        return json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         raise SystemExit("cannot read %s: %s" % (path, error))
 
@@ -129,7 +140,8 @@ def curl_command(token_file, port, payload, project=False):
 def cmd_hooks(args):
     token_file, _ = find_token(args.runtime)
     if token_file is None:
-        token_file = Path.home() / "Library/Application Support/AgentMeter/.runtime/api.token"
+        saved = saved_runtime_dir()
+        token_file = (saved if saved is not None else Path.cwd() / ".runtime") / "api.token"
         print("# note: no running backend found; using the installed-app token path", file=sys.stderr)
     if args.target == "claude":
         hooks = {"hooks": {

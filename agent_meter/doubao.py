@@ -13,6 +13,7 @@ import os
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tempfile
 from datetime import datetime
 from pathlib import Path
@@ -355,6 +356,8 @@ def _decrypt_cookies(node, password, rows, timeout=15):
 
 def import_doubao_app_cookies(config):
     """读取豆包客户端自己的 Chromium Cookie 库，返回 Cookie 头。"""
+    if sys.platform != "darwin":
+        raise SourceError("doubao_app_cookies_macos_only")
     home = (config or {}).get("home") or str(Path.home())
     path = Path(home) / "Library/Application Support/Doubao/Default/Cookies"
     if not path.is_file():

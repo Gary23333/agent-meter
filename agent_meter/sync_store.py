@@ -32,7 +32,7 @@ def _empty():
 def load_store(runtime_dir):
     """The stored remote buckets; a missing or damaged file reads as empty."""
     try:
-        value = json.loads(store_path(runtime_dir).read_text())
+        value = json.loads(store_path(runtime_dir).read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return _empty()
     if not isinstance(value, dict) or value.get("schema") != STORE_SCHEMA:

@@ -20,7 +20,7 @@ PRICE_KEYS = ("input", "cache_read", "cache_write", "output")
 
 def _read(path, default):
     try:
-        value = json.loads(Path(path).read_text())
+        value = json.loads(Path(path).read_text(encoding="utf-8-sig"))
         return value if isinstance(value, dict) else default
     except (OSError, ValueError, json.JSONDecodeError):
         return default

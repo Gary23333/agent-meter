@@ -48,9 +48,9 @@ internal sealed partial class MeterWindow
             throw new InvalidOperationException($"scroll_refresh before={scrollBefore} after={scrollAfter}");
         // 只在隔离构建机运行，移开鼠标以免悬停色干扰像素判断。
         Cursor.Position = new Point(1, 1);
-        var tabs = new[] { accountTab, applicationsTab, usageTab, reportTab, forecastTab, petTab, collectionTab };
-        foreach (var (selected, page) in new[] { (0, View.Accounts), (1, View.Applications), (2, View.Usage),
-            (3, View.Report), (4, View.Forecast), (5, View.Pet), (6, View.Collection), (0, View.Accounts) })
+        var tabs = new[] { accountTab, applicationsTab, processesTab, forecastTab, usageTab, creditsTab, petTab, collectionTab };
+        foreach (var (selected, page) in new[] { (0, View.Accounts), (1, View.Applications), (2, View.Processes),
+            (3, View.Forecast), (4, View.Usage), (5, View.Credits), (6, View.Pet), (7, View.Collection), (0, View.Accounts) })
         {
             ClickOnIsolatedDesktop(tabs[selected]);
             await Task.Delay(350);
@@ -137,11 +137,11 @@ internal sealed partial class MeterWindow
         }
         await CheckAccountFirstScreenAsync(output);
         // 真实键盘事件检查自绘控件的可操作性，再逐个核对七种主题的高亮。
-        if (!reportTab.Focus()) throw new InvalidOperationException("无法聚焦导航按钮");
+        if (!creditsTab.Focus()) throw new InvalidOperationException("无法聚焦导航按钮");
         keybd_event(0x20, 0, 0, UIntPtr.Zero);
         keybd_event(0x20, 0, 0x0002, UIntPtr.Zero);
         await Task.Delay(350);
-        if (view != View.Report) throw new InvalidOperationException("键盘空格没有切换页面");
+        if (view != View.Credits) throw new InvalidOperationException("键盘空格没有切换页面");
         foreach (var option in VisualThemes.All)
         {
             if (!SetTheme(option)) throw new InvalidOperationException("无法切换主题");

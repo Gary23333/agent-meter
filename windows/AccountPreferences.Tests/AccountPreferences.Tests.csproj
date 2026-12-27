@@ -41,6 +41,10 @@
     <Compile Include="..\AgentMeter.Windows\SyncedQuota.cs" Link="SyncedQuota.cs" />
     <Compile Include="..\AgentMeter.Windows\ForecastPresentation.cs" Link="ForecastPresentation.cs" />
     <Compile Include="..\AgentMeter.Windows\QuotaWindows.cs" Link="QuotaWindows.cs" />
+    <Compile Include="..\AgentMeter.Windows\YearSummary.cs" Link="YearSummary.cs" />
+    <Compile Include="..\AgentMeter.Windows\CreditTokens.cs" Link="CreditTokens.cs" />
+    <Compile Include="..\AgentMeter.Windows\SharedSnapshotProjection.cs" Link="SharedSnapshotProjection.cs" />
+    <Compile Include="..\AgentMeter.Windows\ForecastProjection.cs" Link="ForecastProjection.cs" />
     <Compile Include="..\AgentMeter.Windows\QuotaResetClock.cs" Link="QuotaResetClock.cs" />
     <Compile Include="..\AgentMeter.Windows\CalendarReportExport.cs" Link="CalendarReportExport.cs" />
     <Compile Include="..\AgentMeter.Windows\ShareCardRenderer.cs" Link="ShareCardRenderer.cs" />

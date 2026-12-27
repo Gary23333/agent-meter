@@ -84,7 +84,7 @@ def watch(projects_dir, app_path, state_path, days=3, now=None):
     state = Path(state_path)
     if state.is_file():
         try:
-            previous = json.loads(state.read_text())
+            previous = json.loads(state.read_text(encoding="utf-8-sig"))
         except (OSError, ValueError):
             previous = None
     drift = []

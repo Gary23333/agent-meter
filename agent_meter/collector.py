@@ -2,6 +2,7 @@ import copy
 import json
 import os
 import shutil
+import sys
 import tempfile
 import threading
 import time
@@ -50,9 +51,9 @@ from .workbuddy_tokens import collect_workbuddy_tokens
 from .zcode_local import zcode_tokens_metric
 
 
-def default_config():
+def default_config(platform=None):
     home=Path.home()
-    return {"home":str(home),"app_roots":["/Applications",str(home/"Applications")],
+    config={"home":str(home),"app_roots":["/Applications",str(home/"Applications")],
             "opencode_db":str(home/".local/share/opencode/opencode.db"),
             # MiMo Code / DevECo keep independent opencode-isomorphic ledgers.
             "mimocode_db":str(home/".local/share/mimocode/mimocode.db"),
@@ -87,6 +88,8 @@ def default_config():
             # Design media (image/video) task ledgers live inside each Hub project.
             "design_media_ledger_dir":str(home/"Movies/Hub/Projects"),
             "codex_binary":shutil.which("codex"),"kimi_binary":shutil.which("kimi"),
+            # Optional relocated Kimi Code home (Windows honors KIMI_CODE_HOME).
+            "kimi_code_sessions_dir":None,
             # Kimi.app's Agent runtime keeps its own ledger with the same schema.
             "kimi_desktop_sessions_dir":str(home/"Library/Application Support/kimi-desktop/daimon-share/daimon/runtime/kimi-code/home/sessions"),
             # 豆包工作本机会话轨迹：只有活动，没有 token/点数账本。
@@ -114,8 +117,18 @@ def default_config():
             # 即梦 is read from its web page by the app; the CLI route is opt-in.
             "enable_dreamina_cli":False,
             "disabled_sources":[],"timeout_seconds":20,"codex_timeout_seconds":45,"cache_ttl_seconds":120,
+            # 所有平台默认允许读取环境变量里的 API Key；Windows 默认关闭，
+            # 只使用应用通过 PUT /v1/web-sessions 显式交付的凭据。
+            "allow_env_credentials":True,
+            # 每次快照顺带查询每日积分状态；Windows 只在用户打开领取窗口
+            # 或点击「立即领取」时才访问，避免后台自动联网。
+            "auto_rewards_tick":True,
             # 会话活动页：只扫最近窗口，空闲阈值判定「进行中」证据。
             "activity_window_hours":24,"activity_idle_minutes":15}
+    if (platform or os.name) in ("nt","win32"):
+        from .platform_paths import windows_defaults
+        config.update(windows_defaults(home))
+    return config
 
 
 def _raise(error):
@@ -130,10 +143,18 @@ def reset_news_enabled(config,preferences):
 def collect_claude_route(config,web_session,now,timeout):
     if web_session is not None:
         return collect_claude_web(web_session,now,timeout)
-    try:
-        return collect_claude_desktop(config["home"],now,timeout,config["node_binary"])
-    except SourceError:
-        return collect_claude(config["home"],now,timeout)
+    if sys.platform == "darwin":
+        try:
+            return collect_claude_desktop(config["home"],now,timeout,config["node_binary"])
+        except SourceError:
+            pass
+    # Claude Code's own credential file.  Respect a relocated config dir
+    # (CLAUDE_CONFIG_DIR on Windows is reflected in claude_projects_dir's
+    # parent); when the file is absent on macOS, read_credentials falls back
+    # to the Keychain as before.
+    projects=Path(config.get("claude_projects_dir") or (Path(config["home"]) / ".claude" / "projects"))
+    credential=projects.parent/".credentials.json"
+    return collect_claude(config["home"],now,timeout,credential_path=credential if credential.is_file() else None)
 
 
 def safe_collect(source_id,scope,now,fn):
@@ -213,6 +234,10 @@ def collect_qoder_route(config,web_session,runtime,now,timeout):
             return collect_qoder_web(web_session,now,timeout)
         except SourceError as e:
             web_error=e
+    # The local SDK route reads the macOS app bundle (Contents/Resources and
+    # os.killpg); it is not available on Windows.  Website logins still work.
+    if sys.platform != "darwin" or not config.get("qoder_app"):
+        raise web_error or SourceError("web_session_missing")
     try:
         return collect_qoder(config["qoder_app"],config["node_binary"],runtime,now,timeout)
     except SourceError as e:
@@ -269,6 +294,11 @@ def collect(config=None,now=None):
     # Switches from the app (e.g. Claude off), also in memory only.
     preferences=config.get("preferences") or {}
     user_off=set(preferences.get("disabled_sources") or [])
+    # Windows-style account query switches: skip the account/network job but
+    # keep local token ledgers and the source entry, so disabling an account
+    # query never hides local usage.
+    account_off=set(preferences.get("disabled_accounts") or [])
+    allow_env=bool(config.get("allow_env_credentials",True))
     # Low-resource mode: longer cache TTL and an opt-in list of heavy ledgers
     # to skip; skipped sources stay visible with their own reason.
     low_resource=bool(preferences.get("low_resource_mode"))
@@ -278,6 +308,14 @@ def collect(config=None,now=None):
     from .exchange_rates import exchange_rate, rate_from
     fx=exchange_rate(runtime,time.time(),online=not config["local_only"])
     table=load_prices(runtime,fx_rate=rate_from({"exchange_rate":fx}))
+    def minimax_session(session, when, seconds):
+        account = session or {}
+        if account.get("credential_missing"):
+            # A failed account must still carry its label through labelled().
+            return source("minimax_code", "account", when, status="not_connected",
+                          reason="minimax_vault_credential_missing")
+        return collect_minimax(str(runtime), when, seconds, account.get("api_key"),
+                               account.get("region"), allow_env=allow_env)
     jobs={
       # Project-owned history written once by the legacy migration.
       "imported_history":("local_imported_history",lambda:collect_imported_history(history_store,now)),
@@ -286,17 +324,19 @@ def collect(config=None,now=None):
       # Claude Code's Keychain login.
       "claude":("account",lambda:collect_claude_route(config,web.get("claude"),now,timeout)),
       "kimi":("account",lambda:collect_kimi(config["home"],config["kimi_binary"],now,timeout,
-          url=config.get("kimi_url"),start_server=config["start_kimi_server"],cwd=str(runtime))),
+          url=config.get("kimi_url"),start_server=config["start_kimi_server"],cwd=str(runtime),
+          server_root=str((Path(config["kimi_code_sessions_dir"]) if config.get("kimi_code_sessions_dir")
+                           else Path(config["home"]) / ".kimi-code" / "sessions").parent))),
       # A website login (if connected) replaces the Qoder SDK route.
       "qoder":("account",lambda:collect_qoder_route(config,web.get("qoder"),runtime,now,timeout)),
       "workbuddy":("account",lambda:collect_workbuddy(web.get("workbuddy"),now,timeout)),
       "trae_cn":("account",lambda:collect_trae(web.get("trae_cn"),now,timeout)),
-      "minimax_code":("account",lambda:collect_minimax(str(runtime),now,timeout,(web.get("minimax_code") or {}).get("api_key"))),
+      "minimax_code":("account",lambda:minimax_session(web.get("minimax_code"),now,timeout)),
       "dreamina":("creative_account",lambda:collect_dreamina_route(config,now,timeout)),
       "minimax_design":("creative_personal_account",lambda:collect_design(config["design_gateway_url"],now,timeout,
           config["billing_overrides"].get("minimax_design"),config["node_binary"],config["design_mcp_entry"],config["design_probe_mcp"])),
       "deepseek_api":("api_account",lambda:collect_deepseek(now,timeout,(web.get("deepseek_api") or {}).get("api_key"),
-          (web.get("deepseek_api") or {}).get("user_token"))),
+          (web.get("deepseek_api") or {}).get("user_token"),allow_env=allow_env)),
       "zcode":("account",lambda:collect_zcode_route(config,web.get("zcode"),now,timeout)),
       "mimo":("api_account",lambda:collect_mimo(web.get("mimo"),now,timeout) if "mimo" in web
               else _raise(SourceError("web_session_missing"))),
@@ -325,7 +365,7 @@ def collect(config=None,now=None):
     }
     web_collectors={"claude":collect_claude_web,"qoder":collect_qoder_web,"workbuddy":collect_workbuddy,"trae_cn":collect_trae,
                     "mimo":collect_mimo,"zcode":collect_zcode,"volcengine":collect_volcengine,
-                    "stepfun":collect_stepfun,"doubao":collect_doubao}
+                    "minimax_code":minimax_session,"stepfun":collect_stepfun,"doubao":collect_doubao}
     def labelled(key,label,fn):
         def run():
             out=fn()
@@ -350,17 +390,23 @@ def collect(config=None,now=None):
         return base in config["disabled_sources"] or base in user_off
     def local_job(key, scope):
         return scope.startswith("local_") or key == "antigravity"
-
+    def account_switched_off(key, scope):
+        return (scope in {"account", "api_account", "creative_account", "creative_personal_account"}
+                and key.split("#", 1)[0] in account_off)
+    def submit(key, scope, fn):
+        if account_switched_off(key, scope):
+            fn = lambda: _raise(SourceError("disabled_by_user"))
+        return pool.submit(safe_collect, key, scope, now, fn)
     sources=[]
     with ThreadPoolExecutor(max_workers=min(16,max(4,len(jobs)))) as pool:
-        futures={key:pool.submit(safe_collect,key,scope,now,fn) for key,(scope,fn) in jobs.items()
+        futures={key:submit(key,scope,fn) for key,(scope,fn) in jobs.items()
                  if not switched_off(key) and key.split("#",1)[0] not in skip_ledgers
                  and (not config["local_only"] or local_job(key, scope))}
         # Parse the local session logs alongside the network jobs. submit()
         # runs immediately, so the user switches must gate each one.
         token_futures={}
         for provider, fn in (
-            ("kimi",lambda:collect_kimi_tokens(config["home"],now)),
+            ("kimi",lambda:collect_kimi_tokens(config["home"],now,sessions_root=config.get("kimi_code_sessions_dir"))),
             ("workbuddy",lambda:collect_workbuddy_tokens(config["workbuddy_projects_dir"],now)),
             ("codex",lambda:codex_tokens_metric(config["codex_sessions_dir"],config["codex_archives_dir"],
                                                 now,zstd_binary=config["zstd_binary"])),
@@ -687,10 +733,14 @@ class SnapshotService:
         """Reward status, plus claims when the user asked; a failure never breaks the snapshot."""
         from .rewards import RewardsService
         try:
+            if not config.get("auto_rewards_tick", True) and only is None and not claim_all:
+                return {"schema_version":1,"timezone":"Asia/Shanghai","accounts":[]}
             if self.rewards is None:
                 self.rewards=RewardsService(config["runtime_dir"])
             preferences=config.get("preferences") or {}
-            disabled=set(config.get("disabled_sources") or [])|set(preferences.get("disabled_sources") or [])
+            disabled=(set(config.get("disabled_sources") or [])
+                      |set(preferences.get("disabled_sources") or [])
+                      |set(preferences.get("disabled_accounts") or []))
             return self.rewards.tick(config.get("web_sessions"),now,
                                      disabled=disabled,timeout=config["timeout_seconds"],only=only,
                                      local_only=config["local_only"],
@@ -708,7 +758,14 @@ class SnapshotService:
             from .sync_store import load_store, reward_history, store_path
             runtime=config["runtime_dir"]
             remote=reward_history(load_store(runtime)) if store_path(runtime).exists() else []
-            return self.collection.update(snapshot,self.rewards.ledger if self.rewards else None,now,remote)
+            rewards_ledger=self.rewards.ledger if self.rewards else None
+            if rewards_ledger is None:
+                # Read existing claim history without triggering network status
+                # reads (Windows keeps rewards manual: no background tick).
+                from .rewards import load_ledger
+                ledger=load_ledger(Path(runtime)/"rewards.json")
+                rewards_ledger=ledger if ledger.get("accounts") else None
+            return self.collection.update(snapshot,rewards_ledger,now,remote)
         except Exception:
             return {"schema_version":1,"error":"collection_failed"}
 

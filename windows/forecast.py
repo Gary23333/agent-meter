@@ -28,8 +28,79 @@ def _rows(value):
     return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
 
 
+def _safe_text(value, limit):
+    return value if isinstance(value, str) and 0 < len(value) <= limit else None
+
+
+def _safe_url(value, limit=500):
+    return value if isinstance(value, str) and len(value) <= limit and value.startswith(("https://", "http://")) else None
+
+
+def _promise_rows(value):
+    rows = []
+    for item in _rows(value.get("promises"))[:10]:
+        source = item.get("source")
+        if not isinstance(source, str) or source not in NAMES:
+            continue
+        rows.append({
+            "source": source, "name": NAMES[source], "label": _safe_text(item.get("label"), 80),
+            "quote": _safe_text(item.get("quote"), 400), "url": _safe_url(item.get("url")),
+            "at": _epoch(item.get("at")), "has_clock": item.get("has_clock") is True,
+            "floor_percent": _number(item.get("floor_percent")),
+            "open_at": _epoch(item.get("open_at")), "close_at": _epoch(item.get("close_at")),
+            "target_at": _epoch(item.get("target_at")),
+            "target_kind": _safe_text(item.get("target_kind"), 30),
+            "time_zone": _safe_text(item.get("time_zone"), 40),
+        })
+    return rows
+
+
+def _news_projection(value):
+    raw = value.get("news")
+    if not isinstance(raw, dict):
+        return None
+    events = []
+    for item in _rows(raw.get("events"))[:40]:
+        provider = item.get("provider")
+        announced = _epoch(item.get("announced_at"))
+        if not isinstance(provider, str) or not 0 < len(provider) <= 30 or announced is None:
+            continue
+        events.append({
+            "provider": provider, "kind": _safe_text(item.get("kind"), 20) or "event",
+            "scope": _safe_text(item.get("scope"), 24), "announced_at": announced,
+            "usable_until": _epoch(item.get("usable_until")),
+            "summary": _safe_text(item.get("summary"), 400), "url": _safe_url(item.get("url")),
+            "reset_type": _safe_text(item.get("reset_type"), 20),
+            "verification": _safe_text(item.get("verification"), 20),
+        })
+    providers = {}
+    if isinstance(raw.get("providers"), dict):
+        for key, row in raw["providers"].items():
+            if not isinstance(key, str) or not 0 < len(key) <= 30 or not isinstance(row, dict):
+                continue
+            providers[key] = {
+                "name": _safe_text(row.get("name"), 40) or key,
+                "resets": int(row.get("resets") or 0) if not isinstance(row.get("resets"), bool) else 0,
+                "banked": int(row.get("banked") or 0) if not isinstance(row.get("banked"), bool) else 0,
+                "last_reset_at": _epoch(row.get("last_reset_at")),
+                "last_banked_at": _epoch(row.get("last_banked_at")),
+            }
+    feeds = []
+    for item in _rows(raw.get("feeds"))[:10]:
+        source = item.get("source")
+        if not isinstance(source, str) or not 0 < len(source) <= 30:
+            continue
+        feeds.append({
+            "source": source, "name": _safe_text(item.get("name"), 40) or source,
+            "site": _safe_url(item.get("site")),
+            "status": item.get("status") if item.get("status") in ("available", "stale", "error") else "error",
+            "reason": _safe_text(item.get("reason"), 60), "observed_at": _epoch(item.get("observed_at")),
+        })
+    return {"events": events, "providers": providers, "feeds": feeds}
+
+
 def forecast_summary(source, now=None):
-    """不把未给出时间的文字承诺变成倒计时，也不转发第三方自由文本。"""
+    """不把未给出时间的文字承诺变成倒计时；只转发限长公开文本与安全链接。"""
     now = time.time() if now is None else now
     metrics = source.get("metrics", {})
     value = metrics.get("reset_forecast", {}).get("value")
@@ -97,4 +168,5 @@ def forecast_summary(source, now=None):
     history.sort(key=lambda row: row["announced_at"], reverse=True)
     return {"status": source.get("status") if source.get("status") in ("available", "partial", "stale") else "unavailable",
             "cache_state": value.get("cache_state") if value.get("cache_state") in ("fresh", "stale", "served_from_cache") else None,
-            "sources": rows, "ensemble": horizons, "targets": targets[:6], "history": history[:40]}
+            "sources": rows, "ensemble": horizons, "targets": targets[:6], "history": history[:40],
+            "promises": _promise_rows(value), "news": _news_projection(value)}

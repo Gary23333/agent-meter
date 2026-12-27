@@ -151,7 +151,7 @@ function Get-NavigationTabs($panel) {
             if ($usage) {
                 $strip = [Windows.Automation.TreeWalker]::RawViewWalker.GetParent($usage)
                 $tabs = @($strip.FindAll([Windows.Automation.TreeScope]::Children,$all) | Sort-Object { $_.Current.BoundingRectangle.Left })
-                if (($tabs | ForEach-Object { $_.Current.Name }) -join ',' -eq '账户,应用,用量,报告,预测,桌宠,收集') { return $tabs }
+                if (($tabs | ForEach-Object { $_.Current.Name }) -join ',' -eq '账户,应用,进程,预测,用量,积分,桌宠,收集') { return $tabs }
             }
         } catch [System.Management.Automation.MethodInvocationException] {
             if ($_.Exception.GetBaseException() -isnot [Windows.Automation.ElementNotAvailableException]) { throw }
@@ -161,7 +161,7 @@ function Get-NavigationTabs($panel) {
     throw '未能定位完整导航'
 }
 function Save-Navigation($panel,[string]$name,[string]$selected='用量') {
-    # 移出导航，排除鼠标悬停颜色，比较完整七个标签（包括文字）。
+    # 移出导航，排除鼠标悬停颜色，比较完整八个标签（包括文字）。
     [void][TrayDesktop]::SetCursorPos(1,1)
     Start-Sleep -Milliseconds 200
     $tabs = @(Get-NavigationTabs $panel)
@@ -221,7 +221,7 @@ function Test-NavigationSequence($panel,[bool]$stableRow) {
     $hashes = @{}
     $offsets = [ordered]@{}
     # 分别从容纳额度环的账户页和紧凑页面进入同一页，最后回到用量页。
-    $steps = @('账户','应用','用量','报告','预测','桌宠','收集','账户','收集','桌宠','预测','报告','用量','应用','账户','用量')
+    $steps = @('账户','应用','进程','预测','用量','积分','桌宠','收集','账户','收集','桌宠','积分','用量','预测','进程','应用','账户','用量')
     for ($i=0; $i -lt $steps.Count; $i++) {
         $page = $steps[$i]
         $tabs = @(Get-NavigationTabs $panel)
@@ -238,7 +238,7 @@ function Test-NavigationSequence($panel,[bool]$stableRow) {
     if ($stableRow) {
         # 从第一项向左到末项，再向右绕回。用键盘产生的焦点框与鼠标截图分别检查。
         Click-Control ((Get-NavigationTabs $panel) | Where-Object { $_.Current.Name -eq '账户' })
-        foreach ($pair in @(@(37,'收集'),@(39,'账户'),@(39,'应用'),@(39,'用量'))) {
+        foreach ($pair in @(@(37,'收集'),@(39,'账户'),@(39,'应用'),@(39,'进程'),@(39,'预测'),@(39,'用量'))) {
             [TrayDesktop]::keybd_event($pair[0],0,0,[UIntPtr]::Zero)
             [TrayDesktop]::keybd_event($pair[0],0,2,[UIntPtr]::Zero)
             $null = Save-Navigation $panel ("key-"+$pair[1]) $pair[1]
@@ -255,17 +255,17 @@ function Test-NavigationSequence($panel,[bool]$stableRow) {
     if (-not $refresh) { throw '找不到顶部刷新按钮' }
     Click-Control $refresh
     if ((Save-Navigation $panel 'usage-refreshed') -ne $hashes['用量']) { throw '刷新后导航显示发生变化' }
-    Record '连续点选七页、往返切页和手动刷新后导航高亮正确'
+    Record '连续点选八页、往返切页和手动刷新后导航高亮正确'
     if ($stableRow) {
         $report.transitions = @(
-            Watch-TabTransition $panel '用量' '报告'
-            Watch-TabTransition $panel '报告' '用量'
+            Watch-TabTransition $panel '用量' '积分'
+            Watch-TabTransition $panel '积分' '用量'
         )
         Record '逐帧抽查相邻标签往返切换，未见双重高亮'
     }
 }
 function Watch-TabTransition($panel,[string]$from,[string]$to) {
-    # 点击前先读屏，再在同一窗口上采样半秒。每帧保存七个标签的选中色命中情况。
+    # 点击前先读屏，再在同一窗口上采样半秒。每帧保存八个标签的选中色命中情况。
     $tabs = @(Get-NavigationTabs $panel)
     $area = [System.Windows.Rect]::Empty
     foreach ($tab in $tabs) { $area.Union($tab.Current.BoundingRectangle) }
@@ -416,7 +416,7 @@ try {
     Click-Tray
     $panel = Wait-Panel $true '再次点击 Explorer 图标后弹出'
     if ((Save-Navigation $panel 'usage-reopened') -ne $before) { throw '重新打开后导航像素发生变化' }
-    Record '重新打开后七个导航标签像素一致'
+    Record '重新打开后八个导航标签像素一致'
     [TrayDesktop]::keybd_event(27,0,0,[UIntPtr]::Zero); [TrayDesktop]::keybd_event(27,0,2,[UIntPtr]::Zero)
     $null = Wait-Panel $false '从隐藏图标打开的用量页可再次收起'
     Pin-TestIcon

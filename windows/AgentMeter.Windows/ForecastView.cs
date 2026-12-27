@@ -12,6 +12,11 @@ internal sealed partial class MeterWindow
     readonly List<(Label Label, long? Epoch)> quotaResetLabels = [];
     long lastQuotaClockMinute = -1;
     bool allForecastHistory;
+    bool allForecastNews;
+    bool forecastLandingOpen;
+    bool forecastLandingLoading;
+    string? forecastLandingsJson;
+    string? forecastLandingMessage;
     static readonly DateTimeOffset ForecastDemoNow = new(2026, 11, 14, 15, 0, 0, TimeSpan.FromHours(8));
     DateTimeOffset ForecastNow => demo ? ForecastDemoNow : DateTimeOffset.UtcNow;
 
@@ -96,6 +101,8 @@ internal sealed partial class MeterWindow
             ForecastLabel(note, "超过 48 小时的来源不参加综合预测", 32, 9);
         }
 
+        AddForecastPromises(GetValue(forecast, "promises"));
+
         AddHeading("时间窗口", "仅对站点给出的明确时间计时");
         var targets = GetValue(forecast, "targets");
         var clocks = targets.ValueKind == JsonValueKind.Array ? targets.EnumerateArray().Select(ForecastWindow.Read).OfType<ForecastWindow>().Take(6).ToArray() : [];
@@ -137,6 +144,8 @@ internal sealed partial class MeterWindow
                     (ForecastNow - updated.Value > TimeSpan.FromHours(48) ? " · 已过时" : " · 本地时间"), 105, 9);
             }
 
+        AddForecastNews(forecast);
+
         AddHeading("历史事件", "第三方记录 · 公告与实际生效分别展示");
         var history = GetValue(forecast, "history");
         var events = history.ValueKind == JsonValueKind.Array ? history.EnumerateArray().Where(row => ForecastPresentation.Stamp(row, "announced_at") is not null).Take(40).ToArray() : [];
@@ -164,6 +173,350 @@ internal sealed partial class MeterWindow
             toggle.Click += (_, _) => { allForecastHistory = !allForecastHistory; using var snapshot = JsonDocument.Parse(lastSnapshot!); Render(snapshot.RootElement); };
             content.Controls.Add(toggle);
         }
+        AddForecastLanding();
+    }
+
+    static string ForecastLocalTime(long epoch) =>
+        DateTimeOffset.FromUnixTimeSeconds(epoch).ToLocalTime().ToString("MM-dd HH:mm");
+    static string ForecastFullTime(long epoch) =>
+        DateTimeOffset.FromUnixTimeSeconds(epoch).ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+
+    void OpenForecastLink(string? url)
+    {
+        if (string.IsNullOrEmpty(url) || !(url.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
+            url.StartsWith("http://", StringComparison.OrdinalIgnoreCase))) return;
+        try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url) { UseShellExecute = true }); }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or FileNotFoundException) { }
+    }
+
+    void AddForecastPromises(JsonElement promises)
+    {
+        if (promises.ValueKind != JsonValueKind.Array || promises.GetArrayLength() == 0) return;
+        var rows = promises.EnumerateArray().Where(row => row.ValueKind == JsonValueKind.Object).Take(10).ToArray();
+        if (rows.Length == 0) return;
+        AddHeading("站内已挂承诺", "第三方站点公告 · 没给时间时不做倒计时");
+        foreach (var item in rows)
+        {
+            bool clocked = GetValue(item, "has_clock").ValueKind == JsonValueKind.True &&
+                (GetNumber(item, "close_at").HasValue || GetNumber(item, "target_at").HasValue);
+            string quote = GetString(item, "quote", "");
+            string url = GetString(item, "url", "");
+            var card = ForecastCard(string.IsNullOrEmpty(quote) ? 86 : 110);
+            string source = GetString(item, "name", "第三方");
+            string floor = GetNumber(item, "floor_percent") is double floorPercent ? $" · 该站据此给 {floorPercent:0.#}%" : "";
+            ForecastLabel(card, source + floor, 12, 10, true, Primary);
+            var at = GetNumber(item, "at");
+            if (at.HasValue) ForecastLabel(card, ForecastLocalTime((long)at.Value) + " · 本地时间", 36, 8.5F);
+            string label = GetString(item, "label", "");
+            string promiseText = label switch
+            {
+                "Explicit future reset, no clock" => "已承诺未来会重置 · 未给时间",
+                "Explicit future reset with a clock" => "已承诺未来会重置 · 给了时间",
+                _ => string.IsNullOrEmpty(label) ? "已承诺未来会重置" : label
+            };
+            ForecastLabel(card, (clocked ? "已承诺并给了时间 · " : "") + promiseText, 58, 8.5F,
+                color: clocked ? Accent : Muted);
+            if (!string.IsNullOrEmpty(quote))
+            {
+                var quoteLabel = new Label
+                {
+                    Text = "“" + quote + "”", AutoSize = false, AutoEllipsis = true, Height = S(18),
+                    Font = new Font(Font.FontFamily, 8F), ForeColor = Muted, BackColor = Color.Transparent,
+                    Location = P(16, 84)
+                };
+                card.Resize += (_, _) => quoteLabel.Width = Math.Max(S(0), card.ClientSize.Width - S(32));
+                if (!string.IsNullOrEmpty(url))
+                {
+                    quoteLabel.Cursor = Cursors.Hand; quoteLabel.ForeColor = Accent;
+                    quoteLabel.Click += (_, _) => OpenForecastLink(url);
+                }
+                card.Controls.Add(quoteLabel);
+            }
+        }
+    }
+
+    static string NewsKindLabel(string kind) => kind switch
+    {
+        "reset" => "重置", "banked" => "重置卡", "policy" => "限额调整",
+        "" => "事件", _ => kind
+    };
+    static string? NewsScopeLabel(string scope) => scope switch
+    {
+        "all" => "全员", "paid plans" => "付费套餐", "affected users" => "受影响用户",
+        "" => null, _ => scope
+    };
+    static string NewsProviderLabel(string id) => id switch
+    {
+        "claude" => "Claude", "codex" => "Codex", "" => "其他",
+        _ => char.ToUpperInvariant(id[0]) + id[1..]
+    };
+
+    void AddForecastNews(JsonElement forecast)
+    {
+        var news = GetValue(forecast, "news");
+        if (news.ValueKind != JsonValueKind.Object) return;
+        var events = GetValue(news, "events");
+        var providers = GetValue(news, "providers");
+        var feeds = GetValue(news, "feeds");
+        AddHeading("其他厂商重置新闻", "第三方公开公告 · 不是官方发布 · 不触发通知");
+        var reserves = GetValue(forecast, "reserves");
+        if (reserves.ValueKind == JsonValueKind.Array && reserves.GetArrayLength() > 0)
+        {
+            var rows = reserves.EnumerateArray().Where(row => row.ValueKind == JsonValueKind.Object).Take(5).ToArray();
+            var reserveCard = ForecastCard(34 + rows.Length * 22);
+            ForecastLabel(reserveCard, "你手里的重置卡", 10, 9, true, Muted);
+            int top = 32;
+            foreach (var row in rows)
+            {
+                string label = GetString(row, "label", GetString(row, "provider", "账户"));
+                long count = (long)(GetNumber(row, "count") ?? 0);
+                string line = label + "：" + count + " 张";
+                if (GetNumber(row, "next_expiry") is double expiry)
+                    line += " · 最早 " + ForecastFullTime((long)expiry) + " 到期";
+                ForecastLabel(reserveCard, line, top, 9, true, Primary);
+                top += 22;
+            }
+        }
+        if (providers.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var entry in providers.EnumerateObject())
+            {
+                if (entry.Value.ValueKind != JsonValueKind.Object) continue;
+                var row = entry.Value;
+                var parts = new List<string>();
+                if (GetNumber(row, "last_reset_at") is double lastReset) parts.Add("上次全员重置 " + ForecastFullTime((long)lastReset));
+                else if ((GetNumber(row, "resets") ?? 0) == 0) parts.Add("暂无全员重置记录");
+                if (GetNumber(row, "last_banked_at") is double lastBanked) parts.Add("上次发放重置卡 " + ForecastFullTime((long)lastBanked));
+                var providerCard = ForecastCard(62);
+                ForecastLabel(providerCard, NewsProviderLabel(entry.Name), 10, 10, true, Primary);
+                if (parts.Count > 0) ForecastLabel(providerCard, string.Join(" · ", parts), 34, 8.5F);
+            }
+        }
+        var eventRows = events.ValueKind == JsonValueKind.Array
+            ? events.EnumerateArray().Where(row => row.ValueKind == JsonValueKind.Object).ToArray() : [];
+        if (eventRows.Length == 0)
+        {
+            var empty = ForecastCard(78);
+            ForecastLabel(empty, "新闻源还没有记录", 13, 10.5F, true, Primary);
+            ForecastLabel(empty, "第三方整理的公开公告，不是官方发布", 44, 8.5F);
+        }
+        else
+        {
+            foreach (var item in eventRows.Take(allForecastNews ? 12 : 4))
+            {
+                string summary = GetString(item, "summary", "");
+                string scope = NewsScopeLabel(GetString(item, "scope", "")) ?? "";
+                string url = GetString(item, "url", "");
+                var card = ForecastCard(118);
+                string provider = NewsProviderLabel(GetString(item, "provider", ""));
+                string kind = NewsKindLabel(GetString(item, "kind", ""));
+                ForecastLabel(card, provider + " · " + kind + (scope.Length > 0 ? " · " + scope : ""), 10, 10, true, Primary);
+                if (GetNumber(item, "announced_at") is double announced)
+                    ForecastLabel(card, "公告 " + ForecastFullTime((long)announced), 33, 8.5F);
+                var summaryLabel = new Label
+                {
+                    Text = summary.Length > 0 ? summary : kind, AutoSize = false, AutoEllipsis = true, Height = S(38),
+                    Font = new Font(Font.FontFamily, 8.5F), ForeColor = Muted, BackColor = Color.Transparent,
+                    Location = P(16, 56)
+                };
+                card.Resize += (_, _) => summaryLabel.Width = Math.Max(S(0), card.ClientSize.Width - S(32));
+                if (!string.IsNullOrEmpty(url))
+                {
+                    summaryLabel.Cursor = Cursors.Hand;
+                    summaryLabel.Click += (_, _) => OpenForecastLink(url);
+                }
+                card.Controls.Add(summaryLabel);
+                string footer = "";
+                if (GetNumber(item, "usable_until") is double until)
+                {
+                    long nowEpoch = ForecastNow.ToUnixTimeSeconds();
+                    footer = until > nowEpoch ? "可用至 " + ForecastFullTime((long)until) : "已过期";
+                }
+                string verification = GetString(item, "verification", "");
+                if (verification.Length > 0) footer += (footer.Length > 0 ? " · " : "") + "来源标注 " + verification;
+                if (footer.Length > 0) ForecastLabel(card, footer, 96, 8F);
+            }
+            if (eventRows.Length > 4)
+            {
+                var toggle = new RoundedActionButton(theme)
+                {
+                    Name = "forecast-news-toggle",
+                    Text = allForecastNews ? "收起新闻" : $"展开全部 {Math.Min(eventRows.Length, 12)} 条新闻",
+                    Height = S(34), AccentText = true, Margin = Pad(0, 0, 0, 12)
+                };
+                toggle.FlatAppearance.BorderColor = theme.Border;
+                toggle.Click += (_, _) => { allForecastNews = !allForecastNews; ReRenderCurrentPage(); };
+                content.Controls.Add(toggle);
+            }
+        }
+        if (feeds.ValueKind == JsonValueKind.Array && feeds.GetArrayLength() > 0)
+        {
+            var rows = feeds.EnumerateArray().Where(row => row.ValueKind == JsonValueKind.Object).ToArray();
+            var feedCard = ForecastCard(36 + rows.Length * 24);
+            ForecastLabel(feedCard, "新闻源状态", 10, 9, true, Muted);
+            int top = 32;
+            foreach (var feed in rows)
+            {
+                string source = GetString(feed, "source", "feed");
+                string status = GetString(feed, "status", "error");
+                string detail = status switch
+                {
+                    "available" when GetNumber(feed, "observed_at") is double observed => "可用 · 更新 " + ForecastLocalTime((long)observed),
+                    "stale" => "旧数据" + (GetString(feed, "reason", "").Length > 0 ? " · " + GetString(feed, "reason", "") : ""),
+                    _ => "读取失败" + (GetString(feed, "reason", "").Length > 0 ? " · " + GetString(feed, "reason", "") : "")
+                };
+                ForecastLabel(feedCard, source + " · " + detail, top, 8.5F, color: status == "available" ? Primary : Muted);
+                top += 24;
+            }
+        }
+        AddCreditWrappedCard("新闻来源说明", "第三方整理的公开公告，不是官方发布；只读公开页面，不上传任何本机数据。摘要为来源原文。", "forecast-news-note");
+    }
+
+    async Task LoadForecastLandingsAsync()
+    {
+        if (forecastLandingLoading) return;
+        forecastLandingLoading = true;
+        if (demo)
+        {
+            forecastLandingsJson = """{"n_records":12,"window_hits":7,"n_with_window":10,"deviation_seconds":{"median":1800},"announcement_to_landing_seconds":{"median":7200}}""";
+            forecastLandingLoading = false;
+            if (view == View.Forecast && lastSnapshot is not null) ReRenderCurrentPage();
+            return;
+        }
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(20));
+            var client = await EnsureBackendAsync(timeout.Token);
+            forecastLandingsJson = await client.GetAsync("/v1/forecast/landings", timeout.Token, 15);
+            forecastLandingMessage = null;
+        }
+        catch (Exception ex) when (!shutdown.IsCancellationRequested &&
+            ex is IOException or InvalidOperationException or JsonException or BackendException or TimeoutException or
+            System.Net.Http.HttpRequestException or OperationCanceledException or System.ComponentModel.Win32Exception)
+        { forecastLandingMessage = "落地校验读取失败，请稍后重试。"; }
+        finally
+        {
+            forecastLandingLoading = false;
+            if (!IsDisposed && !Disposing && view == View.Forecast && lastSnapshot is not null) ReRenderCurrentPage();
+        }
+    }
+
+    async Task SubmitForecastAnnouncementAsync(DateTime announced, string note)
+    {
+        if (demo) { forecastLandingMessage = "演示模式不写入本机公告。"; ReRenderCurrentPage(); return; }
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(15));
+            var client = await EnsureBackendAsync(timeout.Token);
+            var body = new JsonObject
+            {
+                ["announced_at"] = new DateTimeOffset(announced).ToUnixTimeSeconds(),
+                ["note"] = note.Trim().Length > 0 ? note.Trim() : null
+            };
+            await client.PostJsonAsync("/v1/forecast/announcement", body.ToJsonString(), timeout.Token, 10);
+            forecastLandingMessage = "已记录：手动公告只补时间事实，进入历史时标 origin=manual。";
+            await LoadForecastLandingsAsync();
+        }
+        catch (Exception ex) when (!shutdown.IsCancellationRequested &&
+            ex is IOException or InvalidOperationException or JsonException or BackendException or TimeoutException or
+            System.Net.Http.HttpRequestException or OperationCanceledException or System.ComponentModel.Win32Exception)
+        {
+            forecastLandingMessage = ex is BackendException backend && backend.StatusCode == 400
+                ? "记录失败：公告时间格式不正确。" : "记录失败：本机后端暂不可用。";
+            ReRenderCurrentPage();
+        }
+    }
+
+    void AddForecastLanding()
+    {
+        AddHeading("落地校验与手动公告", "只记录本机事实 · 不生成概率 · 不触发通知");
+        if (!forecastLandingOpen)
+        {
+            var expand = new RoundedActionButton(theme)
+            {
+                Name = "forecast-landing-toggle", Text = "展开落地校验与手动公告", Height = S(38),
+                Margin = Pad(0, 0, 0, 12), ForeColor = Primary
+            };
+            expand.FlatAppearance.BorderColor = theme.Border;
+            expand.Click += (_, _) => { forecastLandingOpen = true; ReRenderCurrentPage(); _ = LoadForecastLandingsAsync(); };
+            content.Controls.Add(expand);
+            return;
+        }
+        var card = ForecastCard(118);
+        if (forecastLandingLoading && forecastLandingsJson is null)
+            ForecastLabel(card, "落地校验读取中…", 14, 10, true, Muted);
+        else if (forecastLandingsJson is not null)
+        {
+            try
+            {
+                using var document = JsonDocument.Parse(forecastLandingsJson);
+                var root = document.RootElement;
+                double n = GetNumber(root, "n_records") ?? 0;
+                if (n <= 0)
+                {
+                    ForecastLabel(card, "还没有落地观测", 14, 10, true, Primary);
+                    ForecastLabel(card, "重置真正发生后，会自动与当时的预测对照记录。", 40, 8.5F);
+                }
+                else
+                {
+                    double hits = GetNumber(root, "window_hits") ?? 0, withWindow = GetNumber(root, "n_with_window") ?? 0;
+                    double? medianToLanding = GetNumber(GetValue(root, "announcement_to_landing_seconds"), "median");
+                    double? medianDeviation = GetNumber(GetValue(root, "deviation_seconds"), "median");
+                    ForecastLabel(card, "落地记录 " + n.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " 条", 12, 10, true, Primary);
+                    ForecastLabel(card, withWindow > 0 ? $"官方窗口命中 {hits:0}/{withWindow:0}" : "暂无官方窗口可对照", 38, 8.5F);
+                    ForecastLabel(card, "公告到落地中位 " + (medianToLanding.HasValue ? (medianToLanding.Value / 3600).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " 小时" : "—") +
+                        " · 偏差中位 " + (medianDeviation.HasValue ? (medianDeviation.Value / 3600).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + " 小时" : "—"), 62, 8.5F);
+                    ForecastLabel(card, "偏差基于站点给出的时间窗口与观测落地时间", 88, 8F);
+                }
+            }
+            catch (JsonException) { ForecastLabel(card, "落地校验数据无法解析", 14, 10, true, Muted); }
+        }
+        else ForecastLabel(card, "尚未读到落地校验数据", 14, 10, true, Muted);
+
+        var inputCard = ForecastCard(150);
+        ForecastLabel(inputCard, "手动录入公告时间（只记事实，不生成概率）", 12, 9, true, Primary);
+        var picker = new DateTimePicker
+        {
+            Name = "forecast-announcement-time", Format = DateTimePickerFormat.Custom, CustomFormat = "yyyy-MM-dd HH:mm",
+            Value = DateTime.Now, Location = P(16, 42), Size = Sz(170, 26), Width = S(170)
+        };
+        var noteBox = new TextBox
+        {
+            Name = "forecast-announcement-note", PlaceholderText = "备注（可选）", Location = P(196, 42), Size = Sz(200, 26)
+        };
+        var submit = new RoundedActionButton(theme)
+        {
+            Name = "forecast-announcement-submit", Text = "记录公告", Size = Sz(86, 30), AccentText = true
+        };
+        submit.Click += async (_, _) =>
+        {
+            submit.Enabled = false;
+            await SubmitForecastAnnouncementAsync(picker.Value, noteBox.Text ?? "");
+        };
+        inputCard.Resize += (_, _) =>
+        {
+            int right = Math.Max(S(290), inputCard.ClientSize.Width - S(110));
+            submit.Location = P(right, S(40));
+            noteBox.Width = Math.Max(S(80), inputCard.Width > 0 ? right - noteBox.Left - S(8) : S(200));
+        };
+        var messageLabel = new Label
+        {
+            Name = "forecast-announcement-message", Text = forecastLandingMessage ?? "",
+            AutoSize = false, AutoEllipsis = true, Height = S(20), Font = new Font(Font.FontFamily, 8F),
+            ForeColor = Muted, BackColor = Color.Transparent, Location = P(16, 78)
+        };
+        inputCard.Resize += (_, _) => messageLabel.Width = Math.Max(S(0), inputCard.ClientSize.Width - S(32));
+        inputCard.Controls.AddRange([picker, noteBox, submit, messageLabel]);
+        var collapse = new RoundedActionButton(theme)
+        {
+            Name = "forecast-landing-collapse", Text = "收起落地校验与手动公告", Height = S(36),
+            Margin = Pad(0, 0, 0, 12), ForeColor = Primary
+        };
+        collapse.FlatAppearance.BorderColor = theme.Border;
+        collapse.Click += (_, _) => { forecastLandingOpen = false; ReRenderCurrentPage(); };
+        content.Controls.Add(collapse);
     }
 
     static JsonNode ForecastDemo()
@@ -178,6 +531,38 @@ internal sealed partial class MeterWindow
         for (int i = 0; i < 7; i++) history.Add(new JsonObject { ["kind"] = i % 3 == 1 ? "preview" : "reset", ["announced_at"] = now - (i + 1) * 86400 * 3,
             ["effective_at"] = i % 3 == 1 ? null : now - (i + 1) * 86400 * 3 + 3600, ["confirmed"] = i % 3 != 1, ["sources"] = new JsonArray("WillReset", "Tibo Radar") });
         result["history"] = history;
+        result["promises"] = new JsonArray(new JsonObject
+        {
+            ["source"] = "willreset", ["name"] = "WillReset", ["label"] = "Explicit future reset, no clock",
+            ["quote"] = "站点表示会再安排一次全员重置，但暂未给出具体时间。",
+            ["url"] = "https://willreset.com/", ["at"] = now - 3600, ["has_clock"] = false
+        });
+        result["reserves"] = new JsonArray(new JsonObject
+        {
+            ["provider"] = "claude", ["label"] = "Claude Code", ["count"] = 2, ["next_expiry"] = now + 5 * 86400
+        });
+        result["news"] = new JsonObject
+        {
+            ["events"] = new JsonArray(new JsonObject
+            {
+                ["provider"] = "claude", ["kind"] = "banked", ["scope"] = "all", ["announced_at"] = now - 7200,
+                ["usable_until"] = now + 30 * 86400, ["summary"] = "Anthropic 发放一批可留存的重置卡，适用于所有付费套餐。",
+                ["url"] = "https://claude-resets.com/", ["verification"] = "verified"
+            }),
+            ["providers"] = new JsonObject
+            {
+                ["claude"] = new JsonObject
+                {
+                    ["name"] = "Claude", ["resets"] = 1, ["banked"] = 2,
+                    ["last_reset_at"] = now - 3 * 86400, ["last_banked_at"] = now - 7200
+                }
+            },
+            ["feeds"] = new JsonArray(new JsonObject
+            {
+                ["source"] = "claude_resets", ["name"] = "Claude Resets", ["status"] = "available",
+                ["observed_at"] = now - 1200, ["site"] = "https://claude-resets.com/"
+            })
+        };
         return result;
     }
 }

@@ -41,7 +41,7 @@ def load_store(path):
     if cached is not None and cached[0] == stamp:
         return cached[1]
     try:
-        data = json.loads(p.read_text())
+        data = json.loads(p.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         raise SourceError("history_store_read_failed") from None
     if not isinstance(data, dict) or data.get("schema") != 1:

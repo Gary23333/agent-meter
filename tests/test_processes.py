@@ -317,11 +317,47 @@ class SafetyTests(unittest.TestCase):
         self.assertTrue(all("command=" in c or "comm=" in c for c in ps_calls))
 
     def test_unsupported_platform_and_ps_failure_never_raise(self):
-        with patch.object(P.sys, "platform", "win32"):
+        with patch.object(P.sys, "platform", "aix"):
             payload = P.collect_processes({}, now=NOW)
         self.assertEqual((payload["status"], payload["harnesses"]), ("unsupported_platform", []))
         broken = FakeSystem([])
         self.assertEqual(collect(broken)["status"], "unavailable")
+
+    def test_windows_process_table_from_cim_json(self):
+        rows = [
+            {"ProcessId": 100, "ParentProcessId": 1, "Name": "node.exe",
+             "ExecutablePath": "C:\\Program Files\\nodejs\\node.exe",
+             "CommandLine": "\"C:\\Program Files\\nodejs\\node.exe\" \"C:\\Users\\u\\AppData\\Roaming\\npm\\node_modules\\@anthropic-ai\\claude-code\\cli.js\" --api-key sk-1234567890abcdef1234567890",
+             "WorkingSetSize": 104857600, "UserModeTime": 10000000, "KernelModeTime": 5000000,
+             "CreationDate": "/Date(%d)/" % int((NOW - 3600) * 1000)},
+            {"ProcessId": 101, "ParentProcessId": 100, "Name": "python.exe",
+             "ExecutablePath": "C:\\Python311\\python.exe",
+             "CommandLine": "python -m http.server 8000",
+             "WorkingSetSize": 20971520, "UserModeTime": 2000000, "KernelModeTime": 1000000,
+             "CreationDate": "/Date(%d)/" % int((NOW - 600) * 1000)},
+            {"ProcessId": 102, "ParentProcessId": 1, "Name": "explorer.exe",
+             "ExecutablePath": "C:\\Windows\\explorer.exe", "CommandLine": "C:\\Windows\\explorer.exe",
+             "WorkingSetSize": 5242880, "UserModeTime": 0, "KernelModeTime": 0, "CreationDate": None},
+        ]
+        def runner(argv, timeout=4.0):
+            self.assertIn("powershell.exe", argv[0].lower())
+            self.assertIn("Get-CimInstance Win32_Process", " ".join(argv))
+            return json.dumps(rows)
+        payload = P.collect_processes({}, now=NOW, runner=runner, own_pid=9999, platform="win32")
+        self.assertEqual(payload["status"], "available")
+        self.assertEqual(payload["platform"], "win32")
+        self.assertEqual(len(payload["harnesses"]), 1)
+        group = payload["harnesses"][0]
+        self.assertEqual((group["app"], group["label"], group["pid"]), ("claude", "Claude Code", 100))
+        self.assertEqual(group["process_count"], 1)
+        self.assertEqual(group["processes"][0]["name"], "http.server")
+        self.assertEqual(group["processes"][0]["kind"], "server")
+        self.assertNotIn("sk-1234567890abcdef1234567890", json.dumps(payload))
+        self.assertNotIn("explorer", json.dumps(payload).lower())
+        self.assertEqual(P.match_harness(P.Proc(1, 0, 1, 0, "S", 0, 0, 1, 0,
+            exe="codex.exe", command="C:\\bin\\codex.exe --version")).app, "codex")
+        failed = P.collect_processes({}, now=NOW, runner=lambda argv, timeout=4.0: "", own_pid=9999, platform="win32")
+        self.assertEqual((failed["status"], failed["reason"]), ("unavailable", "windows_process_query_failed"))
 
     def test_payload_is_capped(self):
         rows = [ps_row(1, 0, "/sbin/launchd"), ps_row(2, 1, "claude")]

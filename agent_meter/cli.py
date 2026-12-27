@@ -8,6 +8,11 @@ from .server import load_or_create_token, make_server
 
 
 def main():
+    # Prefer UTF-8 on stdout/stderr so JSON with Chinese names survives a
+    # Windows ANSI code page when stdout is redirected to a pipe.
+    for stream in (sys.stdout, sys.stderr):
+        try:stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):pass
     if len(sys.argv)>1 and sys.argv[1]=="pet":
         from .pet_cli import main as pet_main
         sys.exit(pet_main(sys.argv[2:]))
@@ -24,7 +29,7 @@ def main():
     config=default_config()
     if args.config:
         try:
-            data=json.loads(args.config.read_text())
+            data=json.loads(args.config.read_text(encoding="utf-8-sig"))
             if not isinstance(data,dict) or set(data)-set(config)-{"kimi_url"}:
                 raise ValueError()
             config.update(data)
@@ -46,7 +51,7 @@ def main():
     snapshot=service.get(force=True)
     if args.command=="verify":
         from .verify import verify_snapshot
-        reference=json.loads(args.reference.read_text()) if args.reference else None
+        reference=json.loads(args.reference.read_text(encoding="utf-8-sig")) if args.reference else None
         report=verify_snapshot(snapshot,config,reference)
         if args.output:atomic_json(args.output,report)
         else:print(json.dumps(report,ensure_ascii=False,indent=2))

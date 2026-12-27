@@ -193,8 +193,7 @@ internal sealed partial class MeterContext : ApplicationContext
             menu.Items.Add("自定义模型价格", null, async (_, _) =>
             {
                 ShowPanel(true);
-                using var editor = new PriceEditor(AccountPreferences.DefaultDirectory);
-                if (editor.ShowDialog(window) == DialogResult.OK) await window.RefreshData();
+                await window.OpenPriceEditorFromBackendAsync();
             });
             menu.Items.Add("预算与异常提醒", null, async (_, _) =>
             {
@@ -217,6 +216,10 @@ internal sealed partial class MeterContext : ApplicationContext
                 using var editor = new SyncDialog(window) { Icon = dialogIcon };
                 editor.ShowDialog(window);
             });
+            menu.Items.Add("用量报告…", null, (_, _) => window.OpenReportWindow());
+            menu.Items.Add("数据状态与省资源…", null, (_, _) => window.OpenDataStatusWindow());
+            if (YearSummaryRules.IsAvailable())
+                menu.Items.Add(YearSummaryRules.MenuTitle, null, (_, _) => window.OpenYearSummaryWindow());
             menu.Items.Add("管理 MiniMax 账户", null, async (_, _) =>
             {
                 ShowPanel(true);
@@ -450,7 +453,7 @@ internal sealed partial class MeterContext : ApplicationContext
 
 internal sealed partial class MeterWindow : Form
 {
-    enum View { Accounts, Applications, Usage, Report, Forecast, Pet, Collection }
+    enum View { Accounts, Applications, Processes, Forecast, Usage, Credits, Pet, Collection, Report }
     enum ApplicationFilter { All, Recent, Other }
     VisualTheme theme;
     Color Background => theme.Background;
@@ -467,7 +470,8 @@ internal sealed partial class MeterWindow : Form
     readonly Panel header = new();
     readonly NavigationStrip navigationStrip = new();
     readonly Label title = new(), subtitle = new();
-    readonly NavigationTab accountTab = new(), applicationsTab = new(), usageTab = new(), reportTab = new(), forecastTab = new(), petTab = new(), collectionTab = new();
+    readonly NavigationTab accountTab = new(), applicationsTab = new(), processesTab = new(), forecastTab = new(),
+        usageTab = new(), creditsTab = new(), petTab = new(), collectionTab = new();
     readonly Font tabRegular = new("Microsoft YaHei UI", 9F, FontStyle.Bold), tabCompact = new("Microsoft YaHei UI", 8F, FontStyle.Bold);
     readonly FlowLayoutPanel gauges = new();
     readonly GaugePageButton gaugePrevious = new(false), gaugeNext = new(true);
@@ -475,7 +479,6 @@ internal sealed partial class MeterWindow : Form
     readonly System.Windows.Forms.Timer timer = new();
     readonly System.Windows.Forms.Timer activityTimer = new();
     readonly CancellationTokenSource shutdown = new();
-    readonly HistoryWorker historyWorker = new();
     readonly WorkBuddyBrowser workBuddyBrowser = new(AccountPreferences.DefaultDirectory);
     readonly MiMoBrowser mimoBrowser = new(AccountPreferences.DefaultDirectory);
     readonly QoderBrowser qoderBrowser = new(AccountPreferences.DefaultDirectory);
@@ -531,9 +534,15 @@ internal sealed partial class MeterWindow : Form
         subtitle.Text = "账户额度与本机消耗"; subtitle.AutoSize = false; subtitle.Size = Sz(220, 20); subtitle.Font = new Font(Font.FontFamily, 8.5F); subtitle.Location = P(64, 42); subtitle.ForeColor = Muted;
         refresh.Text = "刷新"; refresh.Size = Sz(66, 32); refresh.Location = P(0, 23);
         refresh.FlatStyle = FlatStyle.Flat; refresh.FlatAppearance.BorderColor = theme.Border; refresh.ForeColor = Accent; refresh.BackColor = Card;
-        refresh.Click += async (_, _) => await RefreshData(); header.Controls.AddRange([title, subtitle, refresh]);
+        refresh.Click += async (_, _) =>
+        {
+            if (view == View.Credits) await RefreshCreditTokensAsync(force: true);
+            else if (view == View.Processes) await RefreshProcessesAsync(force: true);
+            else await RefreshData();
+        };
+        header.Controls.AddRange([title, subtitle, refresh]);
         header.Resize += (_, _) => { gauges.Width = Math.Max(S(0), header.ClientSize.Width - S(32)); LayoutTabs(); };
-        foreach (var tab in new[] { accountTab, applicationsTab, usageTab, reportTab, forecastTab, petTab, collectionTab })
+        foreach (var tab in new[] { accountTab, applicationsTab, processesTab, forecastTab, usageTab, creditsTab, petTab, collectionTab })
         {
             tab.ForeColor = Primary;
             tab.Font = tabRegular; tab.Size = Sz(86, 36);
@@ -554,15 +563,17 @@ internal sealed partial class MeterWindow : Form
         gaugeNext.Click += (_, _) => { gaugePage++; LayoutGauges(); };
         header.Controls.AddRange([gaugePrevious, gaugeNext]);
         gaugePrevious.BringToFront(); gaugeNext.BringToFront();
-        accountTab.Text = "账户额度"; applicationsTab.Text = "应用";
-        usageTab.Text = "本机消耗"; reportTab.Text = "用量报告"; forecastTab.Text = "重置预测"; petTab.Text = "桌宠"; collectionTab.Text = "收集";
+        accountTab.Text = "账户额度"; applicationsTab.Text = "应用"; processesTab.Text = "进程";
+        forecastTab.Text = "重置预测"; usageTab.Text = "本机消耗"; creditsTab.Text = "积分对应";
+        petTab.Text = "桌宠"; collectionTab.Text = "收集";
         accountTab.Click += (_, _) => SetView(View.Accounts); applicationsTab.Click += (_, _) => SetView(View.Applications);
-        usageTab.Click += (_, _) => SetView(View.Usage);
-        reportTab.Click += (_, _) => SetView(View.Report);
+        processesTab.Click += (_, _) => SetView(View.Processes);
         forecastTab.Click += (_, _) => SetView(View.Forecast);
+        usageTab.Click += (_, _) => SetView(View.Usage);
+        creditsTab.Click += (_, _) => SetView(View.Credits);
         petTab.Click += (_, _) => SetView(View.Pet);
         collectionTab.Click += (_, _) => SetView(View.Collection);
-        navigationStrip.Controls.AddRange([accountTab, applicationsTab, usageTab, reportTab, forecastTab, petTab, collectionTab]);
+        navigationStrip.Controls.AddRange([accountTab, applicationsTab, processesTab, forecastTab, usageTab, creditsTab, petTab, collectionTab]);
         header.Controls.Add(navigationStrip); LayoutTabs(); UpdateTabs();
         status.Dock = DockStyle.Bottom; status.Height = S(31); status.Font = new Font(Font.FontFamily, 8.5F); status.AutoEllipsis = true;
         status.Padding = Pad(17, 6, 8, 0); status.ForeColor = Muted; status.BackColor = Background; status.Text = "正在准备…";
@@ -592,6 +603,9 @@ internal sealed partial class MeterWindow : Form
         activityTimer.Interval = 60 * 1000;
         activityTimer.Tick += async (_, _) => await RefreshActivityIfNeeded();
         if (!demo) activityTimer.Start();
+        processesTimer.Interval = 3000;
+        processesTimer.Tick += async (_, _) => await RefreshProcessesAsync();
+        if (!demo) processesTimer.Start();
         forecastClock.Interval = 1000; forecastClock.Tick += (_, _) => UpdateForecastClocks();
         if (!demo) forecastClock.Start();
         VisibleChanged += (_, _) => { if (!Visible) activityCancellation?.Cancel(); };
@@ -655,6 +669,7 @@ internal sealed partial class MeterWindow : Form
             SetTheme(option);
             foreach (var (tab, name) in new[] { (View.Accounts, "accounts"), (View.Applications, "applications"),
                                                (View.Usage, "usage"), (View.Report, "report"), (View.Forecast, "forecast"),
+                                               (View.Processes, "processes"), (View.Credits, "credits"),
                                                (View.Pet, "pet"), (View.Collection, "collection") })
             {
                 SetView(tab);
@@ -1012,13 +1027,15 @@ internal sealed partial class MeterWindow : Form
     }
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { shutdown.Cancel(); activityCancellation?.Cancel(); historyWorker.Dispose(); workBuddyBrowser.Dispose(); mimoBrowser.Dispose(); qoderBrowser.Dispose(); traeBrowser.Dispose(); timer.Dispose(); activityTimer.Dispose(); forecastClock.Dispose(); popupTips.Dispose(); }
+        if (disposing) { shutdown.Cancel(); activityCancellation?.Cancel(); DisposeBackend(); workBuddyBrowser.Dispose(); mimoBrowser.Dispose(); qoderBrowser.Dispose(); traeBrowser.Dispose(); timer.Dispose(); activityTimer.Dispose(); processesTimer.Dispose(); forecastClock.Dispose(); popupTips.Dispose(); }
         base.Dispose(disposing);
         if (disposing) { tabRegular.Dispose(); tabCompact.Dispose(); }
     }
     void UpdateTabs()
     {
-        foreach (var (button, tab) in new[] { (accountTab, View.Accounts), (applicationsTab, View.Applications), (usageTab, View.Usage), (reportTab, View.Report), (forecastTab, View.Forecast), (petTab, View.Pet), (collectionTab, View.Collection) })
+        foreach (var (button, tab) in new[] { (accountTab, View.Accounts), (applicationsTab, View.Applications),
+            (processesTab, View.Processes), (forecastTab, View.Forecast), (usageTab, View.Usage),
+            (creditsTab, View.Credits), (petTab, View.Pet), (collectionTab, View.Collection) })
         {
             button.SetAppearance(theme, view == tab);
             button.TabStop = view == tab;
@@ -1027,16 +1044,18 @@ internal sealed partial class MeterWindow : Form
         header.Height = S(view == View.Accounts ? S(234) : S(118));
         LayoutGauges();
         subtitle.Text = view switch { View.Accounts => "账户额度与本机消耗", View.Applications => "应用覆盖与近期活动",
-            View.Usage => "本机账本 · Token 与模型", View.Report => "自然周与自然月 · 用量报告",
+            View.Processes => "harness 进程树 · CPU、内存与端口",
+            View.Usage => "本机账本 · Token 与模型", View.Credits => "原生积分 ↔ Token · 只读本地账单",
+            View.Report => "自然周与自然月 · 用量报告",
             View.Forecast => "Codex 全局重置 · 第三方预测", View.Pet => "桌面伙伴 · 形象与状态", _ => "额度卡片与本机成就" };
         LayoutTabs();
     }
     void LayoutTabs()
     {
-        var tabs = new[] { accountTab, applicationsTab, usageTab, reportTab, forecastTab, petTab, collectionTab };
-        string[] full = ["账户额度", "应用", "本机消耗", "用量报告", "重置预测", "桌宠", "收集"];
-        string[] compact = ["账户", "应用", "用量", "报告", "预测", "桌宠", "收集"];
-        // 七页共用同一排点击位置，账户额度环在导航下方单独展开。
+        var tabs = new[] { accountTab, applicationsTab, processesTab, forecastTab, usageTab, creditsTab, petTab, collectionTab };
+        string[] full = ["账户额度", "应用", "进程", "重置预测", "本机消耗", "积分对应", "桌宠", "收集"];
+        string[] compact = ["账户", "应用", "进程", "预测", "用量", "积分", "桌宠", "收集"];
+        // 八页共用同一排点击位置，账户额度环在导航下方单独展开。
         navigationStrip.Bounds = new Rectangle(S(16), S(76), Math.Max(S(1), header.ClientSize.Width - S(32)), S(35));
         int width = Math.Max(1, (navigationStrip.ClientSize.Width - S(6)) / tabs.Length);
         for (int index = 0; index < tabs.Length; index++)
@@ -1069,6 +1088,8 @@ internal sealed partial class MeterWindow : Form
         bool changed = view != selected;
         if (changed) content.AutoScrollPosition = Point.Empty;
         view = selected; UpdateTabs();
+        if (selected == View.Credits) _ = RefreshCreditTokensAsync();
+        else if (selected == View.Processes) _ = RefreshProcessesAsync(force: true);
         // 正文会重建许多子窗口。先将新标题和整排标签画到屏幕上，避免正文先出现、旧高亮仍停留。
         if (changed && Visible && header.IsHandleCreated) header.Refresh();
         if (lastSnapshot is not null) { using var snapshot = JsonDocument.Parse(lastSnapshot); Render(snapshot.RootElement); }
@@ -1373,54 +1394,6 @@ internal sealed partial class MeterWindow : Form
             else
             {
                 accountCancellation = CancellationTokenSource.CreateLinkedTokenSource(shutdown.Token);
-                string? accountInput = null; bool profilesInvalid = false;
-                if (preferences.MiniMax)
-                {
-                    try { accountInput = MiniMaxAccountInput.Build(AccountPreferences.DefaultDirectory, new WindowsMiniMaxVault()); }
-                    catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException or System.Security.SecurityException or JsonException)
-                    { profilesInvalid = true; }
-                }
-                string arguments = "--account-only" + (preferences.Codex ? "" : " --disable-codex-account") +
-                    (preferences.Kimi ? "" : " --disable-kimi-account") + (preferences.Claude ? "" : " --disable-claude-account") +
-                    (preferences.MiniMax && !profilesInvalid ? " --enable-minimax-account" : "") +
-                    (accountInput is null ? "" : " --account-input");
-                var accountTask = RunCollector(arguments, accountCancellation.Token, accountInput);
-                accountInput = null;
-                var historyTask = historyWorker.RefreshAsync(shutdown.Token);
-                var forecastTask = forecastEnabled ? RunCollector("--forecast-only", accountCancellation.Token) : null;
-                var workbuddyTask = preferences.WorkBuddy ? WorkBuddyAccountAsync(accountCancellation.Token) : null;
-                var mimoTask = preferences.MiMo ? MiMoAccountAsync(accountCancellation.Token) : null;
-                var qoderTask = preferences.Qoder ? QoderAccountAsync(accountCancellation.Token) : null;
-                var traeTask = preferences.Trae ? TraeAccountAsync(accountCancellation.Token) : null;
-                Task<string>? deepseekTask = null;
-                Task<string>? zcodeTask = null;
-                Task<string>? volcengineTask = null;
-                if (preferences.Volcengine)
-                {
-                    VolcengineKeys? keys = null;
-                    try { keys = VolcengineKeyStore.Read(); }
-                    catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidDataException or IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
-                    string? secretInput = VolcengineKeyStore.Input(keys); keys = null;
-                    volcengineTask = RunCollector("--volcengine-only", accountCancellation.Token, secretInput); secretInput = null;
-                }
-                if (preferences.ZCode)
-                {
-                    string? key = null;
-                    try { key = ZCodeKeyStore.Read(); }
-                    catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidDataException or IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
-                    string? secretInput = ZCodeKeyStore.Input(key); key = null;
-                    zcodeTask = RunCollector("--zcode-only", accountCancellation.Token, secretInput); secretInput = null;
-                }
-                if (preferences.DeepSeek)
-                {
-                    string? key = null;
-                    try { key = DeepSeekKeyStore.Read(); }
-                    catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidDataException or IOException or UnauthorizedAccessException or System.Security.SecurityException) { }
-                    string? secretInput = DeepSeekKeyStore.Input(key);
-                    key = null;
-                    deepseekTask = RunCollector("--deepseek-only", accountCancellation.Token, secretInput);
-                    secretInput = null;
-                }
                 var combined = new JsonObject {
                     ["observed_at"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
                     ["account"] = new JsonObject { ["status"] = "loading" },
@@ -1441,30 +1414,56 @@ internal sealed partial class MeterWindow : Form
                     ["quota_cards"] = new JsonObject { ["status"] = "loading" },
                     ["local_medals"] = new JsonObject { ["status"] = "loading" }
                 };
-                if (profilesInvalid) combined["other_accounts"]!["MiniMax Code"] = new JsonObject { ["status"] = "error", ["reason"] = "minimax_profiles_invalid" };
                 if (lastSyncedQuota is not null) combined["synced_quota"] = lastSyncedQuota.DeepClone();
                 ApplyAccountPreferences(combined);
                 using (var first = JsonDocument.Parse(combined.ToJsonString())) Render(first.RootElement, accountDetailsPending: true);
-                var pending = new List<(string Name, Task<string> Task)> { ("accounts", accountTask), ("history", historyTask) };
-                if (deepseekTask is not null) pending.Add(("DeepSeek API", deepseekTask));
-                if (zcodeTask is not null) pending.Add(("ZCode", zcodeTask));
-                if (volcengineTask is not null) pending.Add(("Volcengine", volcengineTask));
-                if (workbuddyTask is not null) pending.Add(("WorkBuddy", workbuddyTask));
-                if (mimoTask is not null) pending.Add(("MiMo", mimoTask));
-                if (qoderTask is not null) pending.Add(("Qoder CN", qoderTask));
-                if (traeTask is not null) pending.Add(("TRAE CN", traeTask));
-                if (forecastTask is not null) pending.Add(("forecast", forecastTask));
-                var refreshCancellation = accountCancellation.Token;
-                await ApplyRefreshPartsAsync(combined, pending, false, profilesInvalid, snapshot =>
-                    RunCollector("--cards-update", refreshCancellation, CardInput.Create(snapshot)),
-                    snapshot => StartSyncedQuota(snapshot, refreshCancellation));
+
+                var cancel = accountCancellation.Token;
+                var client = await EnsureBackendAsync(cancel);
+                await PushBackendConnectionsAsync(client, cancel);
+                await PushBackendPreferencesAsync(client, cancel);
+                await PushBudgetSettingsAsync(client, cancel);
+                await PushPetPreferencesAsync(client, cancel);
+                string? cached = null;
+                try { cached = await FetchSharedCachedAsync(client, cancel); }
+                catch (Exception ex) when (!cancel.IsCancellationRequested && ex is IOException or TimeoutException or BackendException or System.Net.Http.HttpRequestException) { cached = null; }
+                if (cached is not null && !cancel.IsCancellationRequested)
+                {
+                    try
+                    {
+                        var projectedCached = await ProjectSharedSnapshotAsync(client, cached, """{"status":"disabled"}""", cancel);
+                        if (!cancel.IsCancellationRequested && !IsDisposed && !Disposing)
+                        {
+                            ApplyProjectedSnapshot(projectedCached.ToJsonString());
+                            status.Text = "显示上次数据 · 正在刷新";
+                        }
+                    }
+                    catch (Exception ex) when (!cancel.IsCancellationRequested &&
+                        ex is IOException or TimeoutException or BackendException or System.Net.Http.HttpRequestException or JsonException) { }
+                }
+                try
+                {
+                    string fresh = await FetchSharedSnapshotAsync(client, cancel);
+                    if (cancel.IsCancellationRequested || IsDisposed || Disposing) return;
+                    string budgetJson = await TryGetTextAsync(client, "/v1/budget", cancel, 30);
+                    string? budget = budgetJson.Length > 0 ? budgetJson : null;
+                    var projected = await ProjectSharedSnapshotAsync(client, fresh, budget, cancel);
+                    if (cancel.IsCancellationRequested || IsDisposed || Disposing) return;
+                    ApplyProjectedSnapshot(projected.ToJsonString());
+                    status.Text = $"更新于 {DateTime.Now:HH:mm:ss}  ·  本机历史 ≠ 账户总用量";
+                }
+                catch (Exception ex) when (cached is not null && !cancel.IsCancellationRequested &&
+                    ex is IOException or TimeoutException or BackendException or System.Net.Http.HttpRequestException or JsonException)
+                {
+                    if (!IsDisposed && !Disposing) status.Text = "刷新失败 · 显示上次数据";
+                }
             }
         }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException or JsonException or System.ComponentModel.Win32Exception or OperationCanceledException or ObjectDisposedException)
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or JsonException or System.ComponentModel.Win32Exception or OperationCanceledException or ObjectDisposedException or TimeoutException or BackendException or System.Net.Http.HttpRequestException)
         {
             if (IsDisposed || Disposing) return;
             content.Controls.Clear(); AddHeading("暂时无法读取数据", "请确认应用文件完整后重试。");
-            status.Text = "刷新失败 · " + (ex is OperationCanceledException ? "读取超时" : "无法启动或解析采集程序");
+            status.Text = "刷新失败 · " + (ex is OperationCanceledException or TimeoutException ? "读取超时" : "无法启动或解析采集程序");
         }
         finally
         {
@@ -1485,8 +1484,15 @@ internal sealed partial class MeterWindow : Form
         activityCancellation = cancellation; cancellation.CancelAfter(TimeSpan.FromSeconds(45));
         try
         {
-            string output = syntheticActivityReader is null
-                ? await RunCollector("--activity-only", cancellation.Token) : await syntheticActivityReader(cancellation.Token);
+            string output;
+            if (syntheticActivityReader is not null) output = await syntheticActivityReader(cancellation.Token);
+            else
+            {
+                var client = await EnsureBackendAsync(cancellation.Token);
+                string raw = await client.GetAsync("/v1/activity", cancellation.Token, 60);
+                output = SharedSnapshotProjection.CompactActivity(
+                    JsonNode.Parse(raw) as JsonObject, DateTimeOffset.UtcNow.ToUnixTimeSeconds()).ToJsonString();
+            }
             if (cancellation.IsCancellationRequested || IsDisposed || Disposing || !Visible || view != View.Applications || busy || lastSnapshot is null) return;
             var next = JsonNode.Parse(output) as JsonObject;
             string? state = next?["status"]?.GetValue<string>();
@@ -1498,7 +1504,7 @@ internal sealed partial class MeterWindow : Form
             content.PerformLayout(); content.AutoScrollPosition = new Point(-scroll.X, -scroll.Y);
             status.Text = $"活动更新于 {DateTime.Now:HH:mm:ss} · 仅本机记录";
         }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException or JsonException or System.ComponentModel.Win32Exception or OperationCanceledException or ObjectDisposedException)
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or JsonException or System.ComponentModel.Win32Exception or OperationCanceledException or ObjectDisposedException or TimeoutException or BackendException or System.Net.Http.HttpRequestException)
         {
             if (!shutdown.IsCancellationRequested && !busy && !IsDisposed && !Disposing && Visible && view == View.Applications)
                 status.Text = "活动更新失败，保留上次记录";
@@ -1681,6 +1687,7 @@ internal sealed partial class MeterWindow : Form
         while (content.Controls.Count > 0) content.Controls[0].Dispose();
         if (view == View.Accounts)
         {
+        AddYearSummaryEntry();
         // 托盘面板直接进入账户卡片，避免重复标题占据首屏。
         var localHistories = GetValue(root, "history");
         var account = GetValue(root, "account"); var codexDetails = AccountDetails.Read("Codex", account); var quotas = GetValue(GetValue(account, "quota"), "value");
@@ -1701,7 +1708,7 @@ internal sealed partial class MeterWindow : Form
         else if (codexDetails.HasContent) AddQuotaGroup("CODEX", [], GetValue(localHistories, "Codex"), codexDetails);
         else if (GetString(account, "status", "") == "disabled") AddCard("CODEX", "账户查询已关闭", "可在托盘菜单重新开启", null);
         else if (GetString(account, "status", "") == "loading") AddCard("CODEX", "正在读取额度", "正在查询账户", null);
-        else AddCard("CODEX", "暂时无法获取额度", Reason(account), null);
+        else AddCard("CODEX", "暂时无法获取额度", Reason(account), null, LocalHistorySummary(GetValue(localHistories, "Codex")));
         var otherAccounts = GetValue(root, "other_accounts");
         var kimiAccount = GetValue(otherAccounts, "Kimi Code");
         var kimiStatus = GetString(kimiAccount, "status", "");
@@ -1727,9 +1734,11 @@ internal sealed partial class MeterWindow : Form
             else if (AccountDetails.Read("Kimi Code", kimiAccount).HasContent) AddQuotaGroup("KIMI CODE", [], GetValue(localHistories, "Kimi Code"), AccountDetails.Read("Kimi Code", kimiAccount));
             else if (kimiStatus == "disabled") AddCard("KIMI CODE", "账户查询已关闭", "可在托盘菜单重新开启", null);
             else if (kimiStatus == "loading") AddCard("KIMI CODE", "正在读取额度", "正在查询账户", null);
-            else if (kimiStatus is "unavailable" or "error") AddCard("KIMI CODE", "暂时无法获取额度", Reason(kimiAccount), null);
-
+            else if (kimiStatus is "unavailable" or "error") AddCard("KIMI CODE", "暂时无法获取额度", Reason(kimiAccount), null, LocalHistorySummary(GetValue(localHistories, "Kimi Code")));
         }
+        else if (kimiStatus == "disabled") AddCard("KIMI CODE", "账户查询已关闭", "可在托盘菜单重新开启", null);
+        else if (kimiStatus == "loading") AddCard("KIMI CODE", "正在读取额度", "正在查询账户", null);
+        else AddCard("KIMI CODE", "未连接 Kimi Code", "未检测到登录；登录后刷新会显示额度", null, LocalHistorySummary(GetValue(localHistories, "Kimi Code")));
         var claudeAccount = GetValue(otherAccounts, "Claude Code");
         var claudeQuotas = GetValue(GetValue(claudeAccount, "quota"), "value");
         if (claudeQuotas.ValueKind == JsonValueKind.Array)
@@ -1746,9 +1755,11 @@ internal sealed partial class MeterWindow : Form
         }
         else if (GetString(claudeAccount, "status", "") == "disabled") AddCard("CLAUDE CODE", "账户查询已关闭", "可在托盘菜单重新开启", null);
         else if (GetString(claudeAccount, "status", "") == "loading") AddCard("CLAUDE CODE", "正在读取额度", "正在查询账户", null);
-        else if (GetString(claudeAccount, "status", "") == "error") AddCard("CLAUDE CODE", "暂时无法获取额度", Reason(claudeAccount), null);
+        else if (GetString(claudeAccount, "status", "") == "error") AddCard("CLAUDE CODE", "暂时无法获取额度", Reason(claudeAccount), null, LocalHistorySummary(GetValue(localHistories, "Claude Code")));
+        else if (GetString(claudeAccount, "reason", "") == "claude_subscription_login_missing")
+            AddCard("CLAUDE CODE", "未连接 Claude Code", "未找到登录凭据；本机历史用量仍可查看", null, LocalHistorySummary(GetValue(localHistories, "Claude Code")));
         else if (GetString(claudeAccount, "reason", "") is not ("" or "claude_subscription_login_missing"))
-            AddCard("CLAUDE CODE", "暂时无法获取额度", Reason(claudeAccount), null);
+            AddCard("CLAUDE CODE", "暂时无法获取额度", Reason(claudeAccount), null, LocalHistorySummary(GetValue(localHistories, "Claude Code")));
         var minimaxAccount = GetValue(otherAccounts, "MiniMax Code");
         if (minimaxAccount.ValueKind == JsonValueKind.Array)
         {
@@ -1773,6 +1784,8 @@ internal sealed partial class MeterWindow : Form
         else if (view == View.Applications) AddApplications(root);
         else if (view == View.Usage)
         {
+        AddYearSummaryEntry();
+        AddReportEntry();
         AddUsagePeriodSelector();
         AddBudgetProgress(GetValue(root, "budget"));
         var history = GetValue(root, "history");
@@ -1822,10 +1835,12 @@ internal sealed partial class MeterWindow : Form
         }
         AddCodexImageFiles(GetValue(root, "image_files"));
         }
-        else if (view == View.Report) AddCalendarReport(GetValue(root, "calendar_report"));
+        else if (view == View.Processes) AddProcessesPage();
         else if (view == View.Forecast) AddForecast(GetValue(root, "forecast"));
+        else if (view == View.Credits) AddCreditsPage();
         else if (view == View.Pet) AddPetPage(root);
-        else AddCollection(GetValue(root, "local_medals"), GetValue(root, "quota_cards"));
+        else if (view == View.Collection) AddCollection(GetValue(root, "local_medals"), GetValue(root, "quota_cards"));
+        else if (view == View.Report) AddCalendarReport(GetValue(root, "calendar_report"));
         content.ResumeLayout(); ResizeCards();
         if (view == View.Accounts)
         {
@@ -1860,9 +1875,10 @@ internal sealed partial class MeterWindow : Form
         if (GetString(collection, "image_status", "") == "incomplete")
             AddCard("图片文件徽章", "数据不完整", "部分文件无法统计，暂不计算", null);
         foreach (var (category, title) in new[] { ("day_peak", "单日巅峰"), ("lifetime", "累计里程"),
-            ("streak", "连续出勤"), ("apps", "多端并用"), ("record", "个人纪录"),
+            ("streak", "连续出勤"), ("apps", "多端并用"), ("record", "个人纪录"), ("free", "免费额度"),
             ("cost_day", "单日估算花费"), ("cost_month", "月度估算花费"), ("cost_life", "累计估算价值"),
-            ("img_day", "单日图片文件"), ("img_life", "累计图片文件"), ("img_streak", "连续图片文件") })
+            ("img_day", "单日图片文件"), ("img_life", "累计图片文件"), ("img_streak", "连续图片文件"),
+            ("creative", "创作积分") })
         {
             var rows = medals.EnumerateArray().Where(row => GetString(row, "category", "") == category).ToArray();
             if (rows.Length == 0) continue;
@@ -1875,7 +1891,7 @@ internal sealed partial class MeterWindow : Form
                 double? value = GetNumber(row, "value"), target = GetNumber(row, "target"), progress = GetNumber(row, "progress");
                 if (!value.HasValue || !target.HasValue || !progress.HasValue || !double.IsFinite(value.Value) ||
                     !double.IsFinite(target.Value) || !double.IsFinite(progress.Value) || value < 0 || target <= 0) continue;
-                string unit = GetString(row, "unit", "") switch { "tokens" => "tokens", "days" => "天", "apps" => "个应用", "times" => "次", "cny" => "元", "images" => "个 PNG 文件", _ => "" };
+                string unit = GetString(row, "unit", "") switch { "tokens" => "tokens", "days" => "天", "apps" => "个应用", "times" => "次", "cny" => "元", "images" => "个 PNG 文件", "credits" => "积分", _ => "" };
                 bool hasMedal = GetValue(row, "earned").ValueKind == JsonValueKind.True;
                 string date = GetString(row, "earned_on", "");
                 string detail = unit == "元" ? $"当前 {value.Value:0.##} / {target.Value:0.##} 元" : $"当前 {FormatNumber(value.Value)} / {FormatNumber(target.Value)} {unit}";
@@ -1883,7 +1899,7 @@ internal sealed partial class MeterWindow : Form
                 AddMedalCard(name, GetString(row, "tier", "bronze"), hasMedal, detail, dateNote, Math.Clamp(progress.Value * 100, 0, 100));
             }
         }
-        AddCard("尚在移植", "更多卡片与徽章", "签到、重置卡和创作积分等暂未计算", null);
+        AddCard("统计说明", "按本机可读数据统计", "额度卡片含 5 小时/7 天/重置卡/签到/纪念系列；签到卡读取本机领取账本，来源不完整时不推断", null);
     }
 
     void AddQuotaCards(JsonElement collection)
@@ -2283,6 +2299,39 @@ internal sealed partial class MeterWindow : Form
         else if (complete && total == 0 && !partial) AddCard("用量构成", "本周期暂无 Token 消耗", "暂无可计算的构成比例", null);
         else if (complete && total == 0) AddCard("用量构成", "暂无法计算", "已读取来源为零，部分来源不完整", null);
         else AddCard("用量构成", "拆分数据不完整", "部分来源未提供一致的输入、输出或缓存拆分", null);
+        if (total == 0 && usagePeriod != "all")
+        {
+            double allTotal = 0;
+            foreach (var item in history.EnumerateObject())
+            {
+                if (GetString(item.Value, "status", "") is not ("available" or "partial")) continue;
+                var allTotals = GetValue(GetValue(GetValue(GetValue(item.Value, "value"), "periods"), "all"), "totals");
+                var allTokens = GetNumber(allTotals, "total_tokens");
+                if (allTokens is double value && value > 0 && double.IsFinite(value) && double.IsFinite(allTotal + value)) allTotal += value;
+            }
+            if (allTotal > 0)
+            {
+                var viewAll = new RoundedActionButton(theme) { Name = "usage-view-all-time",
+                    Text = $"本周期暂无记录 · 累计有 {FormatNumber(allTotal)} Token，查看全部", Height = S(42),
+                    Margin = Pad(0, 0, 0, 12), ForeColor = Primary };
+                viewAll.FlatAppearance.BorderColor = theme.Border;
+                viewAll.Click += (_, _) => {
+                    if (!demo)
+                    {
+                        try { UsagePeriodPreferences.Save(AccountPreferences.DefaultDirectory, "all"); }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+                        { status.Text = "无法保存用量周期设置"; return; }
+                    }
+                    usagePeriod = "all";
+                    if (lastSnapshot is not null)
+                    {
+                        using var snapshot = JsonDocument.Parse(lastSnapshot);
+                        Render(snapshot.RootElement); content.AutoScrollPosition = Point.Empty;
+                    }
+                };
+                content.Controls.Add(viewAll);
+            }
+        }
     }
     void AddUsageBreakdown(double[] parts, bool partial)
     {
@@ -2424,12 +2473,22 @@ internal sealed partial class MeterWindow : Form
         if (rows.Count > shown) AddCard(provider, "部分额度未显示", $"仅展示前 {shown} 个窗口", null);
     }
 
+    static string? LocalHistorySummary(JsonElement item)
+    {
+        if (GetString(item, "status", "") is not ("available" or "partial")) return null;
+        var totals = GetValue(GetValue(GetValue(GetValue(item, "value"), "periods"), "all"), "totals");
+        var total = GetNumber(totals, "total_tokens");
+        return total is double value && value > 0 && double.IsFinite(value)
+            ? "本机账本累计 " + FormatNumber(value) + " Token" : null;
+    }
     void AddCard(string name, string value, string detail, double? progress, string? extra = null, string? cost = null)
     {
         var box = new RoundedCard(theme) { Height = S(progress.HasValue ? 112 : cost is not null ? (extra is null ? 120 : 146) : extra is null ? 95 : 120), Margin = Pad(0, 0, 0, 12), BackColor = Card };
         box.Controls.Add(new Label { Text = name, AutoSize = true, Font = new Font(Font.FontFamily, 10F, FontStyle.Bold), ForeColor = Muted, Location = P(15, 11) });
         box.Controls.Add(new Label { Text = value, AutoSize = true, Font = new Font(Font.FontFamily, 14F, FontStyle.Bold), ForeColor = Primary, Location = P(14, 31) });
-        box.Controls.Add(new Label { Text = detail, AutoSize = true, ForeColor = Muted, Location = P(16, progress.HasValue ? 84 : 67) });
+        var detailLabel = new Label { Text = detail, AutoSize = false, AutoEllipsis = true, ForeColor = Muted, Location = P(16, progress.HasValue ? 84 : 67), Height = S(20) };
+        box.Controls.Add(detailLabel);
+        box.Resize += (_, _) => detailLabel.Width = Math.Max(S(0), box.ClientSize.Width - S(32));
         if (extra is not null) box.Controls.Add(new Label { Text = extra, AutoSize = true, ForeColor = Muted, Location = P(16, 91) });
         if (cost is not null) box.Controls.Add(new Label { Text = cost, AutoSize = true, ForeColor = Accent, Location = P(16, extra is null ? 91 : 115) });
         if (progress.HasValue)
@@ -2673,51 +2732,6 @@ internal sealed class DailyChart : Control
     }
 }
 /// <summary>本地只读工作进程在刷新之间保留已解析的用量缓存。</summary>
-internal sealed class HistoryWorker : IDisposable
-{
-    Process? process;
-    public async Task<string> RefreshAsync(CancellationToken shutdown)
-    {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
-        timeout.CancelAfter(TimeSpan.FromMinutes(10));
-        try
-        {
-            if (process is null || process.HasExited)
-            {
-                Stop();
-                var path = Path.Combine(AppContext.BaseDirectory, "backend", "AgentMeterBackend.exe");
-                if (!File.Exists(path)) throw new IOException("backend_missing");
-                process = new Process { StartInfo = new ProcessStartInfo(path)
-                {
-                    UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
-                    RedirectStandardOutput = true, RedirectStandardError = true,
-                    StandardInputEncoding = new System.Text.UTF8Encoding(false), StandardOutputEncoding = System.Text.Encoding.UTF8
-                } };
-                process.StartInfo.ArgumentList.Add("--history-worker");
-                process.StartInfo.ArgumentList.Add("--prices-dir");
-                process.StartInfo.ArgumentList.Add(AccountPreferences.DefaultDirectory);
-                if (!process.Start()) throw new InvalidOperationException("backend_start_failed");
-                _ = process.StandardError.ReadToEndAsync();
-            }
-            await process.StandardInput.WriteLineAsync("{\"command\":\"refresh\"}".AsMemory(), timeout.Token);
-            await process.StandardInput.FlushAsync(timeout.Token);
-            string? response = await process.StandardOutput.ReadLineAsync(timeout.Token);
-            if (response is null) throw new IOException("worker_disconnected");
-            using var doc = JsonDocument.Parse(response);
-            if (doc.RootElement.TryGetProperty("error", out _)) throw new IOException("worker_failed");
-            return response;
-        }
-        catch
-        {
-            Stop();
-            throw;
-        }
-    }
-    void Stop()
-    {
-        if (process is null) return;
-        try { if (!process.HasExited) process.Kill(true); } catch (InvalidOperationException) { }
-        process.Dispose(); process = null;
-    }
-    public void Dispose() => Stop();
-}
+// HistoryWorker removed: the shared AgentMeterBackend.exe serve process now owns
+// the snapshot cache (previously this C# worker spawned a per-refresh CLI child).
+
